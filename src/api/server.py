@@ -53,6 +53,24 @@ from src.utils.paths import audio_dir
 logger = logging.getLogger("contextrecall.api")
 
 
+def _within_digest_window(digest_time: str, now: float, window_minutes: int = 20) -> bool:
+    """True when local time at *now* falls within [digest_time, digest_time+window).
+
+    The window is wider than the scheduler's check interval so at least one
+    tick lands inside it; the digest's ``dedup_key`` keeps it to one per day.
+    """
+    import time as _time
+
+    try:
+        hh, mm = (int(x) for x in digest_time.split(":"))
+    except (ValueError, AttributeError):
+        return False
+    lt = _time.localtime(now)
+    current = lt.tm_hour * 60 + lt.tm_min
+    target = hh * 60 + mm
+    return target <= current < target + window_minutes
+
+
 class ApiServer:
     """Manages the FastAPI application and its background thread."""
 
@@ -471,8 +489,17 @@ class ApiServer:
             self._scheduler.register(
                 "reminder_check",
                 lambda: safe_run("reminder_check", self._check_reminders),
-                60,
+                # Wire the real cadence: replaces the hard-coded 60s that made
+                # the config "lie". Overdue is now transition-based (fires once),
+                # so a slower sweep is correct; reminders fire within this window.
+                max(60, config.notifications.overdue_recheck_minutes * 60),
             )
+            if config.notifications.task_digest != "off":
+                self._scheduler.register(
+                    "daily_digest",
+                    lambda: safe_run("daily_digest", self._run_daily_digest),
+                    600,
+                )
 
         self._scheduler.register(
             "analytics_refresh",
@@ -547,6 +574,55 @@ class ApiServer:
                 reference_id=item["id"],
             )
             await ai_repo.clear_reminder(item["id"])
+
+    async def _emit_daily_digest(self) -> None:
+        """Emit one daily digest summarising due-today and overdue action items.
+
+        Idempotent per day via ``dedup_key=f"digest:{date}"`` — the scheduler
+        may call this several times inside the digest window; only the first
+        insert survives the DB unique index.
+        """
+        import datetime
+
+        from src.action_items.repository import ActionItemRepository
+        from src.notifications.dispatcher import NotificationDispatcher
+        from src.notifications.repository import NotificationRepository
+
+        config = load_config()
+        if config.notifications.task_digest == "off":
+            return
+
+        ai_repo = ActionItemRepository(self.db)
+        today = datetime.date.today().isoformat()
+        active = await ai_repo.list_items(status="open", limit=1000)
+        active += await ai_repo.list_items(status="in_progress", limit=1000)
+        due_today = sum(1 for it in active if it.get("due_date") == today)
+        overdue_count = len(await ai_repo.list_overdue(limit=1000))
+
+        dispatcher = NotificationDispatcher(
+            config=config.notifications,
+            repo=NotificationRepository(self.db),
+            event_bus=self.event_bus,
+        )
+        await dispatcher.notify(
+            type="digest",
+            title="Your daily task digest",
+            body=f"{due_today} due today, {overdue_count} overdue.",
+            priority="low",
+            reference_type="action_item",
+            dedup_key=f"digest:{today}",
+        )
+
+    async def _run_daily_digest(self) -> None:
+        """Scheduler wrapper: only emit the digest inside the digest_time window."""
+        import time
+
+        config = load_config()
+        if config.notifications.task_digest == "off":
+            return
+        if not _within_digest_window(config.notifications.digest_time, time.time()):
+            return
+        await self._emit_daily_digest()
 
     async def _refresh_analytics_periodic(self) -> None:
         """Periodic analytics refresh."""
