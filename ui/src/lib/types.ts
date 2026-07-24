@@ -473,10 +473,11 @@ export type WSEvent =
   | { type: "meeting.resummarise"; meeting_id: string; status: MeetingStatus }
   | {
       type: "notification";
+      id?: string;
       notification_type: string;
-      title: string;
-      body: string;
-      reference_id: string | null;
+      title?: string;
+      body?: string;
+      reference_id?: string | null;
     }
   | { type: "action_items.extracted"; meeting_id: string; count: number }
   | { type: "meeting.renamed"; meeting_id: string; title: string }
