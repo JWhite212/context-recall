@@ -587,7 +587,7 @@ class ApiServer:
         for item in await ai_repo.list_overdue(limit=100):
             if item.get("overdue_notified_at") is not None:
                 continue
-            await dispatcher.notify(
+            notif_id = await dispatcher.notify(
                 type="task_overdue",
                 title=f"Overdue: {item['title']}",
                 body=f"Was due {item.get('due_date') or 'earlier'}.",
@@ -595,10 +595,14 @@ class ApiServer:
                 reference_type="action_item",
                 reference_id=item["id"],
             )
-            await ai_repo.mark_overdue_notified(item["id"], now)
+            # Only mark once the dispatcher actually delivered/recorded it. If it
+            # was dropped (e.g. the hourly rate cap), leave the item eligible so it
+            # drains on a later sweep instead of being silently lost.
+            if notif_id is not None:
+                await ai_repo.mark_overdue_notified(item["id"], now)
 
         for item in await ai_repo.list_due_reminders(limit=100):
-            await dispatcher.notify(
+            notif_id = await dispatcher.notify(
                 type="task_reminder",
                 title=f"Reminder: {item['title']}",
                 body=f"Due {item.get('due_date') or 'soon'}.",
@@ -606,7 +610,10 @@ class ApiServer:
                 reference_type="action_item",
                 reference_id=item["id"],
             )
-            await ai_repo.clear_reminder(item["id"])
+            # Clear the reminder only after successful delivery; a dropped
+            # (rate-capped) reminder stays eligible for the next sweep.
+            if notif_id is not None:
+                await ai_repo.clear_reminder(item["id"])
 
     async def _emit_daily_digest(self) -> None:
         """Emit one daily digest summarising due-today and overdue action items.
