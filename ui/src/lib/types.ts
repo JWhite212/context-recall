@@ -302,8 +302,24 @@ export interface NotificationsConfig {
   enabled: boolean;
   in_app: boolean;
   macos: boolean;
+  macos_sound: boolean;
   webhook: WebhookChannelConfig;
   email: EmailChannelConfig;
+  muted_types: string[];
+  macos_min_priority: string;
+  external_min_priority: string;
+  max_per_hour: number;
+  per_type_max_per_hour: Record<string, number>;
+  quiet_hours_enabled: boolean;
+  quiet_start: string;
+  quiet_end: string;
+  task_digest: string;
+  digest_time: string;
+  overdue_recheck_minutes: number;
+  dedup_window_minutes: number;
+  retention_days: number;
+  dismissed_retention_days: number;
+  max_rows: number;
   default_reminder_before_due: string;
   overdue_check_interval: string;
 }
@@ -574,17 +590,21 @@ export interface AnalyticsPeopleResponse {
 }
 
 /** Notification types. */
-export type NotificationStatus = "sent" | "dismissed" | "failed";
+export type NotificationStatus = "unread" | "read" | "dismissed" | "failed";
 
 export interface AppNotification {
   id: string;
   type: string;
+  priority: string;
+  reference_type: string | null;
   reference_id: string | null;
-  channel: string;
+  channels: string[];
+  group_key: string | null;
   title: string;
   body: string | null;
   status: NotificationStatus;
-  scheduled_at: number | null;
+  read_at: number | null;
+  snoozed_until: number | null;
   sent_at: number | null;
   created_at: number;
 }
