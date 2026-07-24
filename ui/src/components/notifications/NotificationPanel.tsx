@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { formatDistanceToNow } from "date-fns";
 
 import {
   getNotifications,
@@ -12,6 +11,7 @@ import {
 } from "../../lib/api";
 import { useAppStore } from "../../stores/appStore";
 import type { AppNotification } from "../../lib/types";
+import { NotificationRow } from "./NotificationRow";
 
 /** Maps a notification type to the filter-chip category it belongs to. */
 const CATEGORY: Record<string, string> = {
@@ -119,6 +119,9 @@ export function NotificationPanel() {
 
   const close = useCallback(() => setOpen(false), []);
 
+  // Placeholder row-click handler — Task 12 wires this to navigation/detail.
+  const handleRowClick = useCallback((_n: AppNotification) => {}, []);
+
   const notifications: AppNotification[] = useMemo(
     () =>
       (data?.notifications ?? []).filter(
@@ -205,34 +208,12 @@ export function NotificationPanel() {
               ) : (
                 <ul className="divide-y divide-border">
                   {notifications.map((n) => (
-                    <li key={n.id} className="px-4 py-3 bg-surface">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium truncate">
-                            {n.title}
-                          </p>
-                          {n.body && (
-                            <p className="text-xs text-muted mt-0.5 line-clamp-2">
-                              {n.body}
-                            </p>
-                          )}
-                          <p className="text-xs text-muted mt-1">
-                            {formatDistanceToNow(
-                              new Date(n.created_at * 1000),
-                              {
-                                addSuffix: true,
-                              },
-                            )}
-                          </p>
-                        </div>
-                        <button
-                          onClick={() => dismiss.mutate(n.id)}
-                          className="shrink-0 p-1 rounded hover:bg-surface-raised text-muted hover:text-foreground transition-colors"
-                          aria-label="Dismiss notification"
-                        >
-                          <CloseIcon />
-                        </button>
-                      </div>
+                    <li key={n.id}>
+                      <NotificationRow
+                        n={n}
+                        onDismiss={dismiss.mutate}
+                        onClick={handleRowClick}
+                      />
                     </li>
                   ))}
                 </ul>
