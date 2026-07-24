@@ -135,3 +135,28 @@ async def test_list_filters_by_type(notif_client):
     await _seed(repo, type="task_overdue", dedup_key="b", title="T")
     resp = client.get("/api/notifications?type=task_overdue")
     assert [n["title"] for n in resp.json()["notifications"]] == ["T"]
+
+
+@pytest.mark.asyncio
+async def test_list_filters_by_status(notif_client):
+    client, repo = notif_client
+    await _seed(repo, dedup_key="a", title="unread one")
+    rid = await _seed(repo, dedup_key="b", title="read one")
+    await repo.mark_read(rid)
+
+    unread = await repo.list_notifications(status="unread")
+    read = await repo.list_notifications(status="read")
+
+    assert [r["title"] for r in unread] == ["unread one"]
+    assert [r["title"] for r in read] == ["read one"]
+
+
+@pytest.mark.asyncio
+async def test_list_endpoint_filters_by_status(notif_client):
+    client, repo = notif_client
+    await _seed(repo, dedup_key="a", title="unread one")
+    rid = await _seed(repo, dedup_key="b", title="read one")
+    await repo.mark_read(rid)
+
+    resp = client.get("/api/notifications?status=unread")
+    assert [n["title"] for n in resp.json()["notifications"]] == ["unread one"]

@@ -82,12 +82,21 @@ class NotificationRepository:
         limit: int = 50,
         offset: int = 0,
         type: str | None = None,
+        status: str | None = None,
         include_dismissed: bool = False,
     ) -> list[dict]:
-        """List notifications newest-first. Hides dismissed unless asked."""
+        """List notifications newest-first. Hides dismissed unless asked.
+
+        ``status`` filters to an exact status and takes precedence over
+        ``include_dismissed`` (which only governs the default hide-dismissed
+        behaviour when ``status`` is not given).
+        """
         clauses: list[str] = []
         params: list = []
-        if not include_dismissed:
+        if status is not None:
+            clauses.append("status = ?")
+            params.append(status)
+        elif not include_dismissed:
             clauses.append("status != 'dismissed'")
         if type is not None:
             clauses.append("type = ?")
