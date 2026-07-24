@@ -776,6 +776,7 @@ class ApiServer:
             series_repo=SeriesRepository(self.db),
             prep_repo=PrepRepository(self.db),
             config=config,
+            dispatcher=self._get_notification_dispatcher(),
         )
         await sweep.run(time.time())
 

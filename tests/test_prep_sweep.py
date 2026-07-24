@@ -148,6 +148,62 @@ async def test_sweep_skips_already_briefed_and_caps_per_tick():
     assert "E:1100" not in {c["calendar_event_uid"] for c in gen.calls}
 
 
+class _FakeDispatcher:
+    def __init__(self):
+        self.calls = []
+
+    async def notify(self, **kwargs):
+        self.calls.append(kwargs)
+        return "nid"
+
+
+@pytest.mark.asyncio
+async def test_prep_ready_notification_on_generate():
+    """A newly generated briefing fires a prep_ready notification with a
+    dedup key keyed on event uid + attendee signature."""
+    now = 1000.0
+    events = [_event("HIST:1100", 1100.0, emails=("a@x.com",))]
+    gen = _FakeGen()
+    dispatcher = _FakeDispatcher()
+    sweep = PrepSweep(
+        generator=gen,
+        cal_event_repo=_FakeCalRepo(events),
+        meeting_repo=_FakeMeetingRepo([{"attendees_json": '[{"email": "a@x.com"}]'}]),
+        series_repo=_FakeSeriesRepo([]),
+        prep_repo=_FakePrepRepo(),
+        config=_Cfg(),
+        dispatcher=dispatcher,
+    )
+    n = await sweep.run(now)
+    assert n == 1
+    assert len(dispatcher.calls) == 1
+    call = dispatcher.calls[0]
+    assert call["type"] == "prep_ready"
+    assert call["reference_type"] == "prep"
+    assert call["reference_id"] == "HIST:1100"
+    assert call["priority"] == "normal"
+    sig = event_signature(["a@x.com"])
+    assert call["dedup_key"] == f"prep_ready:HIST:1100:{sig}"
+
+
+@pytest.mark.asyncio
+async def test_no_notification_without_dispatcher():
+    """Omitting dispatcher (default None) preserves existing no-op behavior."""
+    now = 1000.0
+    events = [_event("HIST:1100", 1100.0, emails=("a@x.com",))]
+    gen = _FakeGen()
+    sweep = PrepSweep(
+        generator=gen,
+        cal_event_repo=_FakeCalRepo(events),
+        meeting_repo=_FakeMeetingRepo([{"attendees_json": '[{"email": "a@x.com"}]'}]),
+        series_repo=_FakeSeriesRepo([]),
+        prep_repo=_FakePrepRepo(),
+        config=_Cfg(),
+    )
+    n = await sweep.run(now)
+    assert n == 1  # no dispatcher passed -> no notify call, no error
+
+
 @pytest.mark.asyncio
 async def test_sweep_per_event_exception_does_not_abort():
     """Verify that one event's generate() failure doesn't stop the sweep."""

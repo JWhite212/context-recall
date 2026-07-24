@@ -45,13 +45,23 @@ def matched_series_id(event_title: str, series: list[dict]) -> str | None:
 class PrepSweep:
     """Generate briefings for upcoming context-rich events lacking a current one."""
 
-    def __init__(self, generator, cal_event_repo, meeting_repo, series_repo, prep_repo, config):
+    def __init__(
+        self,
+        generator,
+        cal_event_repo,
+        meeting_repo,
+        series_repo,
+        prep_repo,
+        config,
+        dispatcher=None,
+    ):
         self._generator = generator
         self._cal_event_repo = cal_event_repo
         self._meeting_repo = meeting_repo
         self._series_repo = series_repo
         self._prep_repo = prep_repo
         self._config = config
+        self._dispatcher = dispatcher
 
     async def run(self, now: float) -> int:
         end = now + self._config.lookahead_hours * 3600
@@ -86,6 +96,18 @@ class PrepSweep:
                     expires_at=event.get("end_ts"),
                 )
                 generated += 1
+                if self._dispatcher is not None:
+                    from src.notifications.types import default_priority
+
+                    await self._dispatcher.notify(
+                        type="prep_ready",
+                        title="Meeting prep ready",
+                        body=f'Briefing ready for "{event.get("title", "an upcoming meeting")}".',
+                        priority=default_priority("prep_ready"),
+                        reference_type="prep",
+                        reference_id=uid,
+                        dedup_key=f"prep_ready:{uid}:{sig}",
+                    )
             except Exception:
                 logger.exception("Prep generation failed for event %s", uid)
         return generated
