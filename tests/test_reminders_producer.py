@@ -65,3 +65,36 @@ async def test_reminder_fires_and_clears_reminder_at(db, event_bus):
     assert reminder_calls[0].kwargs["priority"] == "low"
     row = await ai_repo.get(item_id)
     assert row["reminder_at"] is None  # cleared so the next sweep won't re-select it
+
+
+@pytest.mark.asyncio
+async def test_rate_capped_overdue_items_stay_eligible(db, event_bus):
+    """Items dropped by the hourly rate cap must NOT be marked notified — they
+    stay eligible so they drain on a later sweep instead of being silently lost."""
+    server = ApiServer()
+    server.db = db
+    server.event_bus = event_bus
+    ai_repo = ActionItemRepository(db)
+    meeting_id = await MeetingRepository(db).create_meeting(started_at=time.time())
+    item_ids = [
+        await ai_repo.create(
+            meeting_id=meeting_id, title=f"Overdue {i}", due_date="2020-01-01", status="open"
+        )
+        for i in range(8)
+    ]
+
+    # Real dispatcher (notify NOT mocked) so the rate-limit gate actually drops
+    # the tail once the hourly cap is hit.
+    cfg = SimpleNamespace(
+        notifications=NotificationsConfig(enabled=True, in_app=True, macos=False, max_per_hour=5)
+    )
+    with patch("src.api.server.load_config", return_value=cfg):
+        await server._check_reminders()
+
+    marked = 0
+    for iid in item_ids:
+        row = await ai_repo.get(iid)
+        if row["overdue_notified_at"] is not None:
+            marked += 1
+    # Exactly the cap were delivered+marked; the remaining 3 stay eligible (not lost).
+    assert marked == 5

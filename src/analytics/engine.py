@@ -140,7 +140,7 @@ class AnalyticsEngine:
                 f"You had {pct}% more meeting time than your "
                 f"{self._config.rolling_window_weeks}-week average"
             )
-        overdue = await self._action_item_repo.list_overdue()
+        overdue = await self._action_item_repo.list_overdue(limit=100_000)
         if overdue:
             indicators.append(f"You have {len(overdue)} overdue action items")
         return indicators
