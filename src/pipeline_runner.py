@@ -1133,6 +1133,20 @@ class PipelineRunner:
         await repo.replace_results_for_meeting(meeting_id, results)
         if results:
             self._emit("insights.extracted", meeting_id=meeting_id, count=len(results))
+            if self._config.notifications.notify_insights:
+                dispatcher = self._notification_dispatcher()
+                if dispatcher is not None:
+                    from src.notifications.types import default_priority
+
+                    await dispatcher.notify(
+                        type="insight",
+                        title="New insights",
+                        body=f"{len(results)} insight(s) extracted from this meeting.",
+                        priority=default_priority("insight"),
+                        reference_type="meeting",
+                        reference_id=meeting_id,
+                        dedup_key=f"insight:{meeting_id}",
+                    )
 
     async def _append_notion_insights(self, meeting_id: str) -> None:
         """Append the meeting's insights to its Notion page.
@@ -1156,6 +1170,19 @@ class PipelineRunner:
         # Blocking Notion HTTP — keep it off the API event loop.
         await asyncio.to_thread(self._notion_writer.append_insights, page_id, results)
 
+    def _notification_dispatcher(self):
+        """Build a dispatcher for pipeline-side producers, or None if no DB."""
+        if self._db.database is None:
+            return None
+        from src.notifications.dispatcher import NotificationDispatcher
+        from src.notifications.repository import NotificationRepository
+
+        return NotificationDispatcher(
+            config=self._config.notifications,
+            repo=NotificationRepository(self._db.database),
+            event_bus=self._event_bus,
+        )
+
     async def _run_automations(self, meeting_id: str) -> None:
         from src.automations.evaluator import build_meeting_context, matches
         from src.automations.executor import ActionExecutor
@@ -1178,19 +1205,13 @@ class PipelineRunner:
             return
         from src.action_items.repository import ActionItemRepository
         from src.insights.repository import InsightRepository
-        from src.notifications.dispatcher import NotificationDispatcher
-        from src.notifications.repository import NotificationRepository
 
         services = {
             "meeting": meeting,
             "insight_repo": InsightRepository(self._db.database),
             "action_items_repo": ActionItemRepository(self._db.database),
             "summarisation_config": self._config.summarisation,
-            "notification_dispatcher": NotificationDispatcher(
-                config=self._config.notifications,
-                repo=NotificationRepository(self._db.database),
-                event_bus=self._event_bus,
-            ),
+            "notification_dispatcher": self._notification_dispatcher(),
         }
         executor = ActionExecutor(self._db.repo, self._emit, services=services)
         for rule in matched:
