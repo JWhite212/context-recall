@@ -42,6 +42,17 @@ describe("notifications api", () => {
     expect(calls[0]).toContain("include_dismissed=true");
   });
 
+  it("getNotifications passes status filter", async () => {
+    const calls: string[] = [];
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      calls.push(input.toString());
+      return json({ notifications: [] });
+    }) as unknown as typeof fetch;
+
+    await getNotifications(50, { status: "unread" });
+    expect(calls[0]).toContain("status=unread");
+  });
+
   it("getNotifications omits optional params when not given", async () => {
     const calls: string[] = [];
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
