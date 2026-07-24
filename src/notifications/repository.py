@@ -145,3 +145,22 @@ class NotificationRepository:
             (status, notif_id),
         )
         await self._db.conn.commit()
+
+    async def dismiss_all(self, *, type: str | None = None) -> int:
+        """Bulk-dismiss the unread backlog (v24 status='sent'); return rows updated.
+
+        Optionally scoped to a single notification type. Used by the Phase 0
+        one-time purge and the /clear-all endpoint. v24-compatible: it flips the
+        legacy 'sent' status to 'dismissed' and leaves 'dismissed'/'failed' as-is.
+        """
+        if type is not None:
+            cursor = await self._db.conn.execute(
+                "UPDATE notifications SET status = 'dismissed' WHERE status = 'sent' AND type = ?",
+                (type,),
+            )
+        else:
+            cursor = await self._db.conn.execute(
+                "UPDATE notifications SET status = 'dismissed' WHERE status = 'sent'"
+            )
+        await self._db.conn.commit()
+        return cursor.rowcount
