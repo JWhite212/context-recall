@@ -76,6 +76,13 @@ class NotificationRepository:
         logger.debug("Created notification %s (type=%s)", notif_id, type)
         return notif_id
 
+    async def exists_by_dedup_key(self, dedup_key: str) -> bool:
+        """True if a notification with this dedup_key already exists (any status)."""
+        cursor = await self._db.conn.execute(
+            "SELECT 1 FROM notifications WHERE dedup_key = ? LIMIT 1", (dedup_key,)
+        )
+        return await cursor.fetchone() is not None
+
     async def list_notifications(
         self,
         *,

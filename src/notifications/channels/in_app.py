@@ -13,6 +13,7 @@ async def send(
     body: str,
     type: str,
     reference_id: str | None,
+    dedup_key: str | None = None,
 ) -> None:
     event_bus.emit(
         {
@@ -21,6 +22,7 @@ async def send(
             "title": title,
             "body": body,
             "reference_id": reference_id,
+            "dedup_key": dedup_key,
         }
     )
     logger.debug("In-app notification sent: %s", title)

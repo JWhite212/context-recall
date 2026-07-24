@@ -62,6 +62,13 @@ class NotificationDispatcher:
         if dedup_key is None:
             dedup_key = f"{type}:{reference_id}:{int(now // 86400)}"
 
+        # Dedup gate BEFORE any channel delivery: a row with this key already
+        # exists (e.g. a reprocess re-emitting pipeline.complete), so short-circuit
+        # so we never re-banner / re-POST a webhook / re-email. create()'s
+        # ON CONFLICT below remains the atomic backstop for a rare concurrent claim.
+        if await self._repo.exists_by_dedup_key(dedup_key):
+            return None
+
         # 4. rate limit (per-type override, else global)
         cap = self._config.per_type_max_per_hour.get(type, self._config.max_per_hour)
         if await self._repo.count_recent(type, now - 3600) >= cap:
@@ -86,7 +93,7 @@ class NotificationDispatcher:
 
         # 8. deliver concurrently, collect successes
         results = await asyncio.gather(
-            *(self._send_channel(c, type, title, body, reference_id) for c in channels),
+            *(self._send_channel(c, type, title, body, reference_id, dedup_key) for c in channels),
             return_exceptions=True,
         )
         delivered = [c for c, ok in zip(channels, results) if ok is True]
@@ -158,12 +165,13 @@ class NotificationDispatcher:
         title: str,
         body: str,
         reference_id: str | None,
+        dedup_key: str | None = None,
     ) -> bool:
         """Dispatch to a single channel. Returns True only on real success."""
         try:
             if channel == "in_app":
                 if self._event_bus is not None:
-                    await in_app.send(self._event_bus, title, body, type, reference_id)
+                    await in_app.send(self._event_bus, title, body, type, reference_id, dedup_key)
                     return True
                 logger.warning("in_app channel requested but no EventBus available")
                 return False
