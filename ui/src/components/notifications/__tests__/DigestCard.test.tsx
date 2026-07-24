@@ -54,4 +54,17 @@ describe("DigestCard", () => {
     render(<DigestCard open={false} />, { wrapper: makeWrapper() });
     expect(getActionItemsSummary).not.toHaveBeenCalled();
   });
+
+  it("defaults missing fields to 0 instead of rendering 'undefined' for a partial API response", async () => {
+    vi.mocked(getActionItemsSummary).mockResolvedValue({
+      due_today: 3,
+    } as unknown as { due_today: number; overdue: number });
+
+    render(<DigestCard open />, { wrapper: makeWrapper() });
+
+    const card = await screen.findByRole("button", { name: /3 due today/i });
+    expect(card).toHaveTextContent("3 due today");
+    expect(card).toHaveTextContent("0 overdue");
+    expect(card).not.toHaveTextContent("undefined");
+  });
 });

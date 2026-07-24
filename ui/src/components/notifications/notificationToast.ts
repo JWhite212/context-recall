@@ -9,7 +9,8 @@ export function raiseNotificationToast(
   seen: Set<string>,
 ): void {
   const key =
-    (event as { id?: string }).id ??
+    event.dedup_key ??
+    event.id ??
     `${event.notification_type}:${event.reference_id ?? ""}`;
   if (seen.has(key)) return;
   seen.add(key);
