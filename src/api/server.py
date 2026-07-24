@@ -369,6 +369,8 @@ class ApiServer:
 
         # Wire EventBus → WebSocket broadcast.
         self.event_bus.subscribe_async(self.ws_manager.broadcast)
+        # Governed lifecycle notifications: terminal pipeline events -> dispatcher.
+        self.event_bus.subscribe_async(self._on_pipeline_terminal_event)
 
         # Connect database and create repository.
         await self.db.connect()
@@ -550,6 +552,42 @@ class ApiServer:
                 event_bus=self.event_bus,
             )
         return self._notif_dispatcher
+
+    async def _on_pipeline_terminal_event(self, event: dict) -> None:
+        """Map terminal pipeline events to governed notifications.
+
+        Runs on the API loop as an EventBus async subscriber. Stable dedup
+        keys keep a reprocess (which re-emits pipeline.complete) idempotent.
+        """
+        from src.notifications.types import default_priority
+
+        event_type = event.get("type")
+        meeting_id = event.get("meeting_id")
+        if not meeting_id:
+            return
+        dispatcher = self._get_notification_dispatcher()
+        if event_type == "pipeline.complete":
+            title = event.get("title") or "your meeting"
+            await dispatcher.notify(
+                type="meeting_processed",
+                title="Meeting processed",
+                body=f'"{title}" is ready to review.',
+                priority=default_priority("meeting_processed"),
+                reference_type="meeting",
+                reference_id=meeting_id,
+                dedup_key=f"meeting_processed:{meeting_id}",
+            )
+        elif event_type == "pipeline.error":
+            err = event.get("error") or "Processing failed."
+            await dispatcher.notify(
+                type="meeting_failed",
+                title="Meeting processing failed",
+                body=str(err),
+                priority=default_priority("meeting_failed"),
+                reference_type="meeting",
+                reference_id=meeting_id,
+                dedup_key=f"meeting_failed:{meeting_id}",
+            )
 
     async def _prune_notifications(self) -> None:
         """Delete stale notification rows per the configured retention policy."""
