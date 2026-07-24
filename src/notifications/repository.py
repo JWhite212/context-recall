@@ -78,82 +78,122 @@ class NotificationRepository:
 
     async def list_notifications(
         self,
+        *,
         limit: int = 50,
         offset: int = 0,
-        status: str | None = None,
+        type: str | None = None,
+        include_dismissed: bool = False,
     ) -> list[dict]:
-        """Query notifications with optional status filter, ordered by created_at DESC."""
-        if status is not None:
-            cursor = await self._db.conn.execute(
-                """
-                SELECT id, type, reference_id, channel, title, body, status,
-                       scheduled_at, sent_at, created_at
-                FROM notifications
-                WHERE status = ?
-                ORDER BY created_at DESC
-                LIMIT ? OFFSET ?
-                """,
-                (status, limit, offset),
-            )
-        else:
-            cursor = await self._db.conn.execute(
-                """
-                SELECT id, type, reference_id, channel, title, body, status,
-                       scheduled_at, sent_at, created_at
-                FROM notifications
-                ORDER BY created_at DESC
-                LIMIT ? OFFSET ?
-                """,
-                (limit, offset),
-            )
+        """List notifications newest-first. Hides dismissed unless asked."""
+        clauses: list[str] = []
+        params: list = []
+        if not include_dismissed:
+            clauses.append("status != 'dismissed'")
+        if type is not None:
+            clauses.append("type = ?")
+            params.append(type)
+        where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+        params.extend([limit, offset])
+        cursor = await self._db.conn.execute(
+            f"""
+            SELECT id, type, priority, reference_type, reference_id, channels,
+                   group_key, title, body, status, read_at, snoozed_until,
+                   created_at, sent_at
+            FROM notifications
+            {where}
+            ORDER BY created_at DESC
+            LIMIT ? OFFSET ?
+            """,
+            tuple(params),
+        )
         rows = await cursor.fetchall()
         return [
             {
                 "id": r["id"],
                 "type": r["type"],
+                "priority": r["priority"],
+                "reference_type": r["reference_type"],
                 "reference_id": r["reference_id"],
-                "channel": r["channel"],
+                "channels": json.loads(r["channels"]) if r["channels"] else [],
+                "group_key": r["group_key"],
                 "title": r["title"],
                 "body": r["body"],
                 "status": r["status"],
-                "scheduled_at": r["scheduled_at"],
-                "sent_at": r["sent_at"],
+                "read_at": r["read_at"],
+                "snoozed_until": r["snoozed_until"],
                 "created_at": r["created_at"],
+                "sent_at": r["sent_at"],
             }
             for r in rows
         ]
 
-    async def count_unread(self) -> int:
-        """Count notifications with status='sent' (i.e. not yet dismissed)."""
+    async def count_unread(self, now: float | None = None) -> int:
+        """Count unread notifications that are not currently snoozed."""
+        if now is None:
+            now = time.time()
         cursor = await self._db.conn.execute(
-            "SELECT COUNT(*) FROM notifications WHERE status = 'sent'"
+            "SELECT COUNT(*) FROM notifications "
+            "WHERE status = 'unread' AND (snoozed_until IS NULL OR snoozed_until <= ?)",
+            (now,),
         )
         row = await cursor.fetchone()
         return row[0]
 
-    async def dismiss(self, notif_id: str, status: str = "dismissed") -> None:
-        """Update a notification's status."""
+    async def mark_read(self, notif_id: str) -> None:
+        """Flip a single unread notification to read (no-op if already read)."""
         await self._db.conn.execute(
-            "UPDATE notifications SET status = ? WHERE id = ?",
-            (status, notif_id),
+            "UPDATE notifications SET status='read', read_at=? WHERE id=? AND status='unread'",
+            (time.time(), notif_id),
+        )
+        await self._db.conn.commit()
+
+    async def mark_all_read(self, *, type: str | None = None) -> int:
+        """Mark all unread (optionally of one type) read; return rows affected."""
+        now = time.time()
+        if type is not None:
+            cursor = await self._db.conn.execute(
+                "UPDATE notifications SET status='read', read_at=? "
+                "WHERE status='unread' AND type=?",
+                (now, type),
+            )
+        else:
+            cursor = await self._db.conn.execute(
+                "UPDATE notifications SET status='read', read_at=? WHERE status='unread'",
+                (now,),
+            )
+        await self._db.conn.commit()
+        return cursor.rowcount
+
+    async def dismiss(self, notif_id: str) -> None:
+        """Dismiss a single notification (removes it from the default view)."""
+        await self._db.conn.execute(
+            "UPDATE notifications SET status='dismissed' WHERE id=?",
+            (notif_id,),
         )
         await self._db.conn.commit()
 
     async def dismiss_all(self, *, type: str | None = None) -> int:
-        """Bulk-dismiss the unread backlog (v24 status='sent'); return rows updated.
+        """Dismiss all non-dismissed (optionally of one type); return rows affected.
 
-        Optionally scoped to a single notification type. Used by the Phase 0
-        one-time purge and the /clear-all endpoint. v24-compatible: it flips the
-        legacy 'sent' status to 'dismissed' and leaves 'dismissed'/'failed' as-is.
+        Also serves the Phase-0 one-time purge (call with no type).
         """
         if type is not None:
             cursor = await self._db.conn.execute(
-                "UPDATE notifications SET status = 'dismissed' WHERE status = 'sent' AND type = ?",
+                "UPDATE notifications SET status='dismissed' "
+                "WHERE status != 'dismissed' AND type=?",
                 (type,),
             )
         else:
             cursor = await self._db.conn.execute(
-                "UPDATE notifications SET status = 'dismissed' WHERE status = 'sent'"
+                "UPDATE notifications SET status='dismissed' WHERE status != 'dismissed'"
             )
         await self._db.conn.commit()
         return cursor.rowcount
+
+    async def snooze(self, notif_id: str, until: float) -> None:
+        """Snooze until ``until``; the row returns to unread and clears read_at."""
+        await self._db.conn.execute(
+            "UPDATE notifications SET snoozed_until=?, status='unread', read_at=NULL WHERE id=?",
+            (until, notif_id),
+        )
+        await self._db.conn.commit()
