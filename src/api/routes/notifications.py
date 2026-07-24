@@ -36,12 +36,14 @@ async def list_notifications(
     limit: int = 50,
     offset: int = 0,
     type: str | None = None,
+    status: str | None = None,
     include_dismissed: bool = False,
 ):
     items = await _get_repo().list_notifications(
         limit=limit,
         offset=offset,
         type=type,
+        status=status,
         include_dismissed=include_dismissed,
     )
     return {"notifications": items}
