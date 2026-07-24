@@ -197,3 +197,62 @@ class NotificationRepository:
             (until, notif_id),
         )
         await self._db.conn.commit()
+
+    async def count_recent(self, type: str, since: float) -> int:
+        """Count notifications of ``type`` created at/after ``since`` (rate limit)."""
+        cursor = await self._db.conn.execute(
+            "SELECT COUNT(*) FROM notifications WHERE type=? AND created_at>=?",
+            (type, since),
+        )
+        row = await cursor.fetchone()
+        return row[0]
+
+    async def count_channel_since(self, channel: str, since: float) -> int:
+        """Count non-failed notifications delivered on ``channel`` since ``since``.
+
+        ``channels`` is a JSON array string; membership is matched by the
+        quoted channel token so substrings ('app' vs 'in_app') never collide.
+        """
+        cursor = await self._db.conn.execute(
+            "SELECT COUNT(*) FROM notifications "
+            "WHERE created_at >= ? AND status != 'failed' "
+            "AND channels LIKE '%\"' || ? || '\"%'",
+            (since, channel),
+        )
+        row = await cursor.fetchone()
+        return row[0]
+
+    async def prune(
+        self,
+        *,
+        now: float,
+        retention_days: int,
+        dismissed_retention_days: int,
+        max_rows: int,
+    ) -> int:
+        """Three-pass retention prune; return the total rows deleted.
+
+        1. dismissed rows older than ``dismissed_retention_days``,
+        2. any row older than ``retention_days``,
+        3. the oldest rows beyond a hard ``max_rows`` cap.
+        """
+        total = 0
+        cursor = await self._db.conn.execute(
+            "DELETE FROM notifications WHERE status='dismissed' AND created_at < ?",
+            (now - dismissed_retention_days * 86400,),
+        )
+        total += cursor.rowcount
+        cursor = await self._db.conn.execute(
+            "DELETE FROM notifications WHERE created_at < ?",
+            (now - retention_days * 86400,),
+        )
+        total += cursor.rowcount
+        cursor = await self._db.conn.execute(
+            "DELETE FROM notifications WHERE id IN ("
+            "  SELECT id FROM notifications ORDER BY created_at DESC LIMIT -1 OFFSET ?"
+            ")",
+            (max_rows,),
+        )
+        total += cursor.rowcount
+        await self._db.conn.commit()
+        return total
