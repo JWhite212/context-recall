@@ -70,6 +70,25 @@ async def list_action_items(
     return {"items": items}
 
 
+@router.get("/api/action-items/summary")
+async def action_items_summary():
+    """Due-today + overdue counts, feeding the notifications digest card.
+
+    Mirrors the counting semantics of ``_emit_daily_digest``
+    (src/api/server.py) exactly: due_today = open + in_progress items whose
+    due_date is today; overdue = len(list_overdue(...)).
+    """
+    import datetime
+
+    repo = _get_repo()
+    today = datetime.date.today().isoformat()
+    active = await repo.list_items(status="open", limit=1000)
+    active += await repo.list_items(status="in_progress", limit=1000)
+    due_today = sum(1 for it in active if it.get("due_date") == today)
+    overdue = len(await repo.list_overdue(limit=1000))
+    return {"due_today": due_today, "overdue": overdue}
+
+
 @router.get("/api/action-items/{item_id}")
 async def get_action_item(item_id: str):
     item = await _get_repo().get(item_id)
