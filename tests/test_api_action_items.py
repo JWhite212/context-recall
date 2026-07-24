@@ -147,3 +147,46 @@ async def test_list_endpoint_filters_by_due_after(action_items_client):
     resp = client.get("/api/action-items?due_after=2026-06-01")
     assert resp.status_code == 200
     assert [i["title"] for i in resp.json()["items"]] == ["future"]
+
+
+@pytest.mark.asyncio
+async def test_action_items_summary(action_items_client):
+    """GET /api/action-items/summary returns due-today + overdue counts,
+    mirroring the counting semantics of _emit_daily_digest (server.py)."""
+    import datetime
+
+    client, repo, meeting_repo = action_items_client
+    meeting_id = await meeting_repo.create_meeting(started_at=1700000000)
+
+    today = datetime.date.today().isoformat()
+    yesterday = (datetime.date.today() - datetime.timedelta(days=1)).isoformat()
+    tomorrow = (datetime.date.today() + datetime.timedelta(days=1)).isoformat()
+
+    await repo.create(meeting_id=meeting_id, title="due today (open)", due_date=today)
+    await repo.create(
+        meeting_id=meeting_id,
+        title="due today (in progress)",
+        due_date=today,
+        status="in_progress",
+    )
+    await repo.create(meeting_id=meeting_id, title="overdue", due_date=yesterday)
+    await repo.create(meeting_id=meeting_id, title="due tomorrow", due_date=tomorrow)
+    # Done items must not count toward either bucket even if their due_date
+    # would otherwise put them there.
+    await repo.create(
+        meeting_id=meeting_id, title="done overdue", due_date=yesterday, status="done"
+    )
+
+    resp = client.get("/api/action-items/summary")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body == {"due_today": 2, "overdue": 1}
+
+
+@pytest.mark.asyncio
+async def test_action_items_summary_route_registered_before_item_id_route(action_items_client):
+    """The literal /summary path must not be swallowed by GET /{item_id}."""
+    client, _repo, _meeting_repo = action_items_client
+    resp = client.get("/api/action-items/summary")
+    assert resp.status_code == 200
+    assert resp.json() == {"due_today": 0, "overdue": 0}
