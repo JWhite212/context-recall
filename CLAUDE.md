@@ -132,7 +132,7 @@ TeamsDetector  ──►  AudioCapture  ──►  Transcriber  ──►  Diari
 
 ### DB
 
-**`src/db/database.py` + `src/db/repository.py`** — SQLite via `aiosqlite`. Migrations are numbered (`SCHEMA_VERSION` is the head — currently **23**; `tests/test_db_migration_v23.py` is the latest). Schema covers meetings (incl. `notion_page_id` and client/project assignment columns), segments, speaker mappings (person-linked), people + voice profiles, clients + projects, keyword trackers + hits, templates, action items, analytics rollups, prep briefings, series memberships, notification dispatches, insight definitions + results (custom and structured LLM insights), automation rules + dispatches, an `app_metadata` key/value store, and an FTS5 mirror for full-text search. `segment_embeddings_vec` is a `sqlite-vec` virtual table populated by `src/embeddings.py` for semantic search.
+**`src/db/database.py` + `src/db/repository.py`** — SQLite via `aiosqlite`. Migrations are numbered (`SCHEMA_VERSION` is the head — currently **25**; `tests/test_db_migration_v25.py` is the latest, redesigning the notifications tables for the Phase 2 dispatcher). Schema covers meetings (incl. `notion_page_id` and client/project assignment columns), segments, speaker mappings (person-linked), people + voice profiles, clients + projects, keyword trackers + hits, templates, action items, analytics rollups, prep briefings, series memberships, notification dispatches, insight definitions + results (custom and structured LLM insights), automation rules + dispatches, an `app_metadata` key/value store, and an FTS5 mirror for full-text search. `segment_embeddings_vec` is a `sqlite-vec` virtual table populated by `src/embeddings.py` for semantic search.
 
 ### Intelligence modules
 
@@ -143,7 +143,7 @@ These run after the core pipeline finishes (via `_run_post_processing`), each no
 - **`src/prep/`** — pre-meeting briefing generator (uses calendar context + history).
 - **`src/series/`** — meeting-series detection and grouping.
 - **`src/calendar_matcher.py`** — matches the active recording to a calendar event (uses macOS Calendar via EventKit when available). When a match is found, attendees are stored as candidate speaker labels and the orchestrator may auto-rename "Remote" in 2-person meetings.
-- **`src/notifications/`** — dispatches outbound notifications (channels under `src/notifications/channels/`).
+- **`src/notifications/`** — dispatches outbound notifications (channels under `src/notifications/channels/`). Phase 2 first-class event types: `meeting_processed`/`meeting_failed` (fired from the API-server `EventBus` subscriber `_on_pipeline_terminal_event` in `src/api/server.py`), `insight` (from the post-processing insight-extraction hook), and `prep_ready` (from the prep sweep). The frontend's former ungoverned `useNotifications.ts` native-banner path was removed — macOS banners now flow only through the governed dispatcher.
 - **`src/embeddings.py`** — `Embedder` wrapping a local sentence-transformer; called per-segment after diarisation to populate `segment_embeddings_vec`.
 - **`src/people/`** — persistent people directory (repository + LLM `suggester.py` that detects self-introductions and stores `candidate:` speaker suggestions).
 - **`src/voice/`** — ECAPA voice recognition: `embedder.py` (SpeechBrain, lazy, guarded — degrades without speechbrain), `recognition.py` (pure numpy clustering + profile matching over unresolved labels like `Remote`/`SPEAKER_NN`), `enrolment.py` (builds profile samples from a labelled speaker's segments).
