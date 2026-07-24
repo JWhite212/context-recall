@@ -235,26 +235,44 @@ class ActionItemRepository:
         rows = await cursor.fetchall()
         return [dict(row) for row in rows]
 
-    async def list_overdue(self) -> list[dict]:
+    async def list_overdue(self, limit: int = 100) -> list[dict]:
         """List action items that are overdue (open/in_progress with due_date in the past)."""
         today = date.today().isoformat()
         cursor = await self._db.conn.execute(
             "SELECT * FROM action_items "
             "WHERE status IN ('open', 'in_progress') AND due_date < ? "
-            "ORDER BY due_date ASC",
-            (today,),
+            "ORDER BY due_date ASC LIMIT ?",
+            (today, limit),
         )
         rows = await cursor.fetchall()
         return [dict(row) for row in rows]
 
-    async def list_due_reminders(self) -> list[dict]:
+    async def list_due_reminders(self, limit: int = 100) -> list[dict]:
         """List action items with reminders that are due now or in the past."""
         now = time.time()
         cursor = await self._db.conn.execute(
             "SELECT * FROM action_items "
             "WHERE status IN ('open', 'in_progress') AND reminder_at <= ? "
-            "ORDER BY reminder_at ASC",
-            (now,),
+            "ORDER BY reminder_at ASC LIMIT ?",
+            (now, limit),
         )
         rows = await cursor.fetchall()
         return [dict(row) for row in rows]
+
+    async def mark_overdue_notified(self, item_id: str, now: float) -> None:
+        """Record that the one-time overdue notification for *item_id* has fired."""
+        async with self._db.write_lock:
+            await self._db.conn.execute(
+                "UPDATE action_items SET overdue_notified_at = ? WHERE id = ?",
+                (now, item_id),
+            )
+            await self._db.conn.commit()
+
+    async def clear_reminder(self, item_id: str) -> None:
+        """Clear a fired reminder so ``list_due_reminders`` stops re-selecting it."""
+        async with self._db.write_lock:
+            await self._db.conn.execute(
+                "UPDATE action_items SET reminder_at = NULL WHERE id = ?",
+                (item_id,),
+            )
+            await self._db.conn.commit()

@@ -502,35 +502,51 @@ class ApiServer:
             )
 
     async def _check_reminders(self) -> None:
-        """Check for due reminders and overdue action items."""
+        """Notify once when action items become overdue, and fire due reminders.
+
+        Overdue items notify a single time on the null->now transition of
+        ``overdue_notified_at`` (their ongoing state is carried by the daily
+        digest). Reminders fire once, then ``reminder_at`` is cleared so the
+        next sweep does not re-select them.
+        """
+        import time
+
         from src.action_items.repository import ActionItemRepository
         from src.notifications.dispatcher import NotificationDispatcher
         from src.notifications.repository import NotificationRepository
 
         config = load_config()
+        now = time.time()
         ai_repo = ActionItemRepository(self.db)
-        notif_repo = NotificationRepository(self.db)
         dispatcher = NotificationDispatcher(
-            config=config.notifications, repo=notif_repo, event_bus=self.event_bus
+            config=config.notifications,
+            repo=NotificationRepository(self.db),
+            event_bus=self.event_bus,
         )
-        overdue = await ai_repo.list_overdue()
-        for item in overdue:
+
+        for item in await ai_repo.list_overdue(limit=100):
+            if item.get("overdue_notified_at") is not None:
+                continue
             await dispatcher.notify(
-                type="overdue",
+                type="task_overdue",
                 title=f"Overdue: {item['title']}",
-                body=f"Assigned to {item.get('assignee', 'unassigned')}. Due: {item['due_date']}",
+                body=f"Was due {item.get('due_date') or 'earlier'}.",
+                priority="low",
+                reference_type="action_item",
                 reference_id=item["id"],
-                priority="high",
             )
-        reminders = await ai_repo.list_due_reminders()
-        for item in reminders:
+            await ai_repo.mark_overdue_notified(item["id"], now)
+
+        for item in await ai_repo.list_due_reminders(limit=100):
             await dispatcher.notify(
-                type="reminder",
+                type="task_reminder",
                 title=f"Reminder: {item['title']}",
-                body=f"Due: {item.get('due_date', 'not set')}",
+                body=f"Due {item.get('due_date') or 'soon'}.",
+                priority="low",
+                reference_type="action_item",
                 reference_id=item["id"],
-                priority="normal",
             )
+            await ai_repo.clear_reminder(item["id"])
 
     async def _refresh_analytics_periodic(self) -> None:
         """Periodic analytics refresh."""
