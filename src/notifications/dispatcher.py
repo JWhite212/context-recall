@@ -111,12 +111,12 @@ class NotificationDispatcher:
         channels: list[str] = []
         if self._config.in_app:
             channels.append("in_app")
-        if (
-            self._config.macos
-            and self._priority_ge(priority, self._config.macos_min_priority)
-            and not self._in_quiet_hours(now)
-        ):
-            channels.append("macos")
+        if self._config.macos and self._priority_ge(priority, self._config.macos_min_priority):
+            overrides_quiet = self._priority_ge(
+                priority, self._config.quiet_hours_override_priority
+            )
+            if overrides_quiet or not self._in_quiet_hours(now):
+                channels.append("macos")
         if self._config.webhook.enabled and self._priority_ge(
             priority, self._config.external_min_priority
         ):
