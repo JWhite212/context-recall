@@ -15,6 +15,7 @@ import { useAppStore } from "../../stores/appStore";
 import type { AppNotification } from "../../lib/types";
 import { NotificationRow } from "./NotificationRow";
 import { routeFor } from "./notificationRoute";
+import { bucketByDay } from "./notificationBuckets";
 
 /** Maps a notification type to the filter-chip category it belongs to. */
 const CATEGORY: Record<string, string> = {
@@ -144,6 +145,11 @@ export function NotificationPanel() {
     [data, filter],
   );
 
+  const { today, earlier } = useMemo(
+    () => bucketByDay(notifications, Date.now()),
+    [notifications],
+  );
+
   return (
     <AnimatePresence>
       {open && (
@@ -218,17 +224,44 @@ export function NotificationPanel() {
                   You&apos;re all caught up.
                 </p>
               ) : (
-                <ul className="divide-y divide-border">
-                  {notifications.map((n) => (
-                    <li key={n.id}>
-                      <NotificationRow
-                        n={n}
-                        onDismiss={dismiss.mutate}
-                        onClick={handleRowClick}
-                      />
-                    </li>
-                  ))}
-                </ul>
+                <>
+                  {today.length > 0 && (
+                    <div>
+                      <h3 className="px-4 py-1.5 text-xs font-semibold uppercase tracking-wide text-muted">
+                        Today
+                      </h3>
+                      <ul className="divide-y divide-border">
+                        {today.map((n) => (
+                          <li key={n.id}>
+                            <NotificationRow
+                              n={n}
+                              onDismiss={dismiss.mutate}
+                              onClick={handleRowClick}
+                            />
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {earlier.length > 0 && (
+                    <div>
+                      <h3 className="px-4 py-1.5 text-xs font-semibold uppercase tracking-wide text-muted">
+                        Earlier
+                      </h3>
+                      <ul className="divide-y divide-border">
+                        {earlier.map((n) => (
+                          <li key={n.id}>
+                            <NotificationRow
+                              n={n}
+                              onDismiss={dismiss.mutate}
+                              onClick={handleRowClick}
+                            />
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </>
               )}
             </div>
           </motion.aside>
