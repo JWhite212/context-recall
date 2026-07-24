@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "react-router-dom";
 
 import {
   getNotifications,
@@ -8,10 +9,12 @@ import {
   dismissNotification,
   markAllRead,
   clearAllNotifications,
+  markNotificationRead,
 } from "../../lib/api";
 import { useAppStore } from "../../stores/appStore";
 import type { AppNotification } from "../../lib/types";
 import { NotificationRow } from "./NotificationRow";
+import { routeFor } from "./notificationRoute";
 
 /** Maps a notification type to the filter-chip category it belongs to. */
 const CATEGORY: Record<string, string> = {
@@ -110,17 +113,26 @@ export function NotificationPanel() {
     onSuccess: invalidate,
   });
 
-  // Mark visible items read whenever the panel opens (badge -> 0).
-  const markAllMutate = markAll.mutate;
-  useEffect(() => {
-    if (open) markAllMutate();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  const readOne = useMutation({
+    mutationFn: markNotificationRead,
+    onMutate: () => decrementNotifications(1),
+    onSuccess: invalidate,
+  });
 
   const close = useCallback(() => setOpen(false), []);
 
-  // Placeholder row-click handler — Task 12 wires this to navigation/detail.
-  const handleRowClick = useCallback((_n: AppNotification) => {}, []);
+  const navigate = useNavigate();
+  const handleRowClick = useCallback(
+    (n: AppNotification) => {
+      if (n.status === "unread") readOne.mutate(n.id);
+      const path = routeFor(n);
+      if (path) {
+        navigate(path);
+        close();
+      }
+    },
+    [readOne, navigate, close],
+  );
 
   const notifications: AppNotification[] = useMemo(
     () =>
