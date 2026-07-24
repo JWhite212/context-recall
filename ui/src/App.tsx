@@ -6,7 +6,7 @@ import {
   Outlet,
 } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 
 import { ErrorBoundary } from "./components/common/ErrorBoundary";
@@ -31,7 +31,8 @@ import { AskView } from "./components/ask/AskView";
 import { TrackersView } from "./components/trackers/TrackersView";
 import { CommandPalette } from "./components/common/CommandPalette";
 import { NotificationPanel } from "./components/notifications/NotificationPanel";
-import { ToastProvider } from "./components/common/Toast";
+import { raiseNotificationToast } from "./components/notifications/notificationToast";
+import { ToastProvider, useToast } from "./components/common/Toast";
 import {
   OnboardingWizard,
   isOnboardingComplete,
@@ -39,7 +40,6 @@ import {
 import { useDaemonStatus } from "./hooks/useDaemonStatus";
 import { useWebSocket } from "./hooks/useWebSocket";
 import { useTraySync } from "./hooks/useTraySync";
-import { useNotifications } from "./hooks/useNotifications";
 import { usePipelineSync } from "./hooks/usePipelineSync";
 import { useAppStore } from "./stores/appStore";
 import { setAuthToken, renameMeeting } from "./lib/api";
@@ -58,10 +58,10 @@ const queryClient = new QueryClient({
 function AppShell() {
   const { daemonRunning, state } = useDaemonStatus();
   const handleEvent = useAppStore((s) => s.handleEvent);
-  const [lastEvent, setLastEvent] = useState<WSEvent | null>(null);
   const [showOnboarding, setShowOnboarding] = useState(!isOnboardingComplete());
+  const toast = useToast();
+  const seenNotificationIds = useRef<Set<string>>(new Set());
   useTraySync(state);
-  useNotifications(lastEvent);
   usePipelineSync();
 
   const onWSEvent = useCallback(
@@ -85,7 +85,6 @@ function AppShell() {
         }
       }
       handleEvent(event);
-      setLastEvent(event);
 
       // Invalidate meeting queries on pipeline completion, re-summarise
       // status change, or a rename (from any client).
@@ -116,11 +115,12 @@ function AppShell() {
         queryClient.invalidateQueries({ queryKey: ["action-items"] });
       }
       if (event.type === "notification") {
+        raiseNotificationToast(toast, event, seenNotificationIds.current);
         queryClient.invalidateQueries({ queryKey: ["notifications-unread"] });
         queryClient.invalidateQueries({ queryKey: ["notifications"] });
       }
     },
-    [handleEvent],
+    [handleEvent, toast],
   );
 
   useWebSocket(onWSEvent);
