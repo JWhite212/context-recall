@@ -16,6 +16,7 @@ import type { AppNotification } from "../../lib/types";
 import { NotificationRow } from "./NotificationRow";
 import { routeFor } from "./notificationRoute";
 import { bucketByDay } from "./notificationBuckets";
+import { DigestCard } from "./DigestCard";
 
 /** Maps a notification type to the filter-chip category it belongs to. */
 const CATEGORY: Record<string, string> = {
@@ -216,6 +217,8 @@ export function NotificationPanel() {
                 </button>
               ))}
             </div>
+
+            <DigestCard open={open} />
 
             {/* Scrollable list */}
             <div className="flex-1 overflow-y-auto">

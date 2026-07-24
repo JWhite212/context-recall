@@ -777,6 +777,13 @@ export async function deleteActionItem(id: string): Promise<void> {
   });
 }
 
+export async function getActionItemsSummary(): Promise<{
+  due_today: number;
+  overdue: number;
+}> {
+  return request(`/api/action-items/summary`);
+}
+
 // --- Series ---
 
 export async function getSeries(): Promise<SeriesListResponse> {
