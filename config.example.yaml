@@ -442,6 +442,7 @@ notifications:
   quiet_hours_enabled: true  # Suppress banners/sound during quiet hours.
   quiet_start: "22:00"  # Local HH:MM.
   quiet_end: "08:00"  # Local HH:MM (window may wrap past midnight).
+  quiet_hours_override_priority: high # priority that still banners in quiet hours
 
   # --- Digest ---
   task_digest: "daily"  # "daily" or "off".

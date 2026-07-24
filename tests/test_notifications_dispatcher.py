@@ -152,6 +152,26 @@ async def test_quiet_hours_suppresses_macos(notif_repo, event_bus, stub_channels
 
 
 @pytest.mark.asyncio
+async def test_high_priority_overrides_quiet_hours(db):
+    # Quiet hours that cover the entire day so `now` is always inside them.
+    cfg = NotificationsConfig(
+        macos=True,
+        macos_min_priority="low",
+        quiet_hours_enabled=True,
+        quiet_start="00:00",
+        quiet_end="23:59",
+        quiet_hours_override_priority="high",
+    )
+    disp = NotificationDispatcher(cfg, NotificationRepository(db))
+
+    low = disp._resolve_channels("low", now=0.0)
+    high = disp._resolve_channels("high", now=0.0)
+
+    assert "macos" not in low  # suppressed in quiet hours
+    assert "macos" in high  # high clears the override -> banner allowed
+
+
+@pytest.mark.asyncio
 async def test_high_priority_resolves_webhook_and_email(notif_repo, event_bus, stub_channels):
     config = NotificationsConfig(
         enabled=True,

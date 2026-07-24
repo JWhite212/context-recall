@@ -364,6 +364,9 @@ class NotificationsConfig:
     quiet_hours_enabled: bool = True
     quiet_start: str = "22:00"
     quiet_end: str = "08:00"
+    # notifications at or above this priority still raise a macOS banner
+    # during quiet hours (e.g. a failed recording).
+    quiet_hours_override_priority: str = "high"
     # digest
     task_digest: str = "daily"
     digest_time: str = "08:00"
