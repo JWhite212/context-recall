@@ -95,6 +95,7 @@ class ApiServer:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._server: uvicorn.Server | None = None
         self._retention_task: asyncio.Task | None = None
+        self._notif_dispatcher = None
 
         # State accessors (set by Context Recall before start).
         self._get_daemon_state = lambda: "idle"
@@ -528,6 +529,45 @@ class ApiServer:
                 config.prep.sweep_interval_minutes * 60,
             )
 
+        self._scheduler.register(
+            "notification_prune",
+            lambda: safe_run("notification_prune", self._prune_notifications),
+            6 * 3600,
+        )
+
+    def _get_notification_dispatcher(self):
+        """Return the process-wide dispatcher, building it once and reusing it.
+
+        Config is captured at first build; changes take effect on restart.
+        """
+        if self._notif_dispatcher is None:
+            from src.notifications.dispatcher import NotificationDispatcher
+            from src.notifications.repository import NotificationRepository
+
+            self._notif_dispatcher = NotificationDispatcher(
+                config=load_config().notifications,
+                repo=NotificationRepository(self.db),
+                event_bus=self.event_bus,
+            )
+        return self._notif_dispatcher
+
+    async def _prune_notifications(self) -> None:
+        """Delete stale notification rows per the configured retention policy."""
+        import time
+
+        from src.notifications.repository import NotificationRepository
+
+        cfg = load_config().notifications
+        repo = NotificationRepository(self.db)
+        deleted = await repo.prune(
+            now=time.time(),
+            retention_days=cfg.retention_days,
+            dismissed_retention_days=cfg.dismissed_retention_days,
+            max_rows=cfg.max_rows,
+        )
+        if deleted:
+            logger.info("Pruned %d stale notification(s)", deleted)
+
     async def _check_reminders(self) -> None:
         """Notify once when action items become overdue, and fire due reminders.
 
@@ -539,17 +579,10 @@ class ApiServer:
         import time
 
         from src.action_items.repository import ActionItemRepository
-        from src.notifications.dispatcher import NotificationDispatcher
-        from src.notifications.repository import NotificationRepository
 
-        config = load_config()
         now = time.time()
         ai_repo = ActionItemRepository(self.db)
-        dispatcher = NotificationDispatcher(
-            config=config.notifications,
-            repo=NotificationRepository(self.db),
-            event_bus=self.event_bus,
-        )
+        dispatcher = self._get_notification_dispatcher()
 
         for item in await ai_repo.list_overdue(limit=100):
             if item.get("overdue_notified_at") is not None:
@@ -585,8 +618,6 @@ class ApiServer:
         import datetime
 
         from src.action_items.repository import ActionItemRepository
-        from src.notifications.dispatcher import NotificationDispatcher
-        from src.notifications.repository import NotificationRepository
 
         config = load_config()
         if config.notifications.task_digest == "off":
@@ -599,11 +630,7 @@ class ApiServer:
         due_today = sum(1 for it in active if it.get("due_date") == today)
         overdue_count = len(await ai_repo.list_overdue(limit=1000))
 
-        dispatcher = NotificationDispatcher(
-            config=config.notifications,
-            repo=NotificationRepository(self.db),
-            event_bus=self.event_bus,
-        )
+        dispatcher = self._get_notification_dispatcher()
         await dispatcher.notify(
             type="digest",
             title="Your daily task digest",
