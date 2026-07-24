@@ -1,5 +1,6 @@
 """Async CRUD for the notifications table."""
 
+import json
 import logging
 import time
 import uuid
@@ -17,71 +18,63 @@ class NotificationRepository:
 
     async def create(
         self,
+        *,
         type: str,
         title: str,
         body: str,
-        channel: str,
+        priority: str,
+        channels: list[str],
+        status: str = "unread",
+        reference_type: str | None = None,
         reference_id: str | None = None,
-        status: str = "sent",
-        scheduled_at: float | None = None,
-    ) -> str:
-        """Insert a notification row and return its ID."""
+        dedup_key: str | None = None,
+        group_key: str | None = None,
+    ) -> str | None:
+        """Insert a single notification row (one per logical event).
+
+        Channels are stored as a JSON array; the legacy NOT NULL ``channel``
+        column keeps ``channels[0]`` (or ``in_app``) for back-compat. Dedup is
+        atomic at the DB level via ``ON CONFLICT(dedup_key) DO NOTHING``.
+        Returns the new id, or ``None`` when the insert was deduped.
+        """
         notif_id = str(uuid.uuid4())
         now = time.time()
-        sent_at = now if status == "sent" else None
-        await self._db.conn.execute(
+        sent_at = now if status != "failed" else None
+        channel = channels[0] if channels else "in_app"
+        cursor = await self._db.conn.execute(
             """
             INSERT INTO notifications
-                (id, type, reference_id, channel, title, body,
-                 status, scheduled_at, sent_at, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (id, type, reference_type, reference_id, channel, channels,
+                 title, body, priority, status, dedup_key, group_key,
+                 sent_at, read_at, snoozed_until, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(dedup_key) DO NOTHING
             """,
             (
                 notif_id,
                 type,
+                reference_type,
                 reference_id,
                 channel,
+                json.dumps(channels),
                 title,
                 body,
+                priority,
                 status,
-                scheduled_at,
+                dedup_key,
+                group_key,
                 sent_at,
+                None,
+                None,
                 now,
             ),
         )
         await self._db.conn.commit()
-        logger.debug("Created notification %s (type=%s, channel=%s)", notif_id, type, channel)
+        if cursor.rowcount == 0:
+            logger.debug("Notification deduped (dedup_key=%s)", dedup_key)
+            return None
+        logger.debug("Created notification %s (type=%s)", notif_id, type)
         return notif_id
-
-    async def find_recent(
-        self,
-        type: str,
-        reference_id: str | None,
-        channel: str,
-        window_minutes: int = 60,
-    ) -> bool:
-        """Check if a matching notification was sent within the time window (for deduplication)."""
-        cutoff = time.time() - (window_minutes * 60)
-        if reference_id is not None:
-            cursor = await self._db.conn.execute(
-                """
-                SELECT 1 FROM notifications
-                WHERE type = ? AND reference_id = ? AND channel = ? AND created_at >= ?
-                LIMIT 1
-                """,
-                (type, reference_id, channel, cutoff),
-            )
-        else:
-            cursor = await self._db.conn.execute(
-                """
-                SELECT 1 FROM notifications
-                WHERE type = ? AND reference_id IS NULL AND channel = ? AND created_at >= ?
-                LIMIT 1
-                """,
-                (type, channel, cutoff),
-            )
-        row = await cursor.fetchone()
-        return row is not None
 
     async def list_notifications(
         self,
