@@ -855,10 +855,11 @@ export async function refreshAnalytics(): Promise<void> {
 
 export async function getNotifications(
   limit = 50,
-  opts?: { type?: string; includeDismissed?: boolean },
+  opts?: { type?: string; status?: string; includeDismissed?: boolean },
 ): Promise<NotificationsResponse> {
   const params = new URLSearchParams({ limit: String(limit) });
   if (opts?.type) params.set("type", opts.type);
+  if (opts?.status) params.set("status", opts.status);
   if (opts?.includeDismissed) params.set("include_dismissed", "true");
   return request<NotificationsResponse>(`/api/notifications?${params}`);
 }
