@@ -199,6 +199,7 @@ class PipelineRunner:
         config,
         *,
         emit=None,
+        event_bus=None,
         db: DbBridge | None = None,
         transcriber: Transcriber | None = None,
         summariser: Summariser | None = None,
@@ -208,6 +209,7 @@ class PipelineRunner:
     ) -> None:
         self._config = config
         self._emit_cb = emit
+        self._event_bus = event_bus
         self._db = db
         self._transcriber = transcriber or Transcriber(config.transcription)
         self._summariser = summariser or Summariser(config.summarisation)
@@ -216,7 +218,9 @@ class PipelineRunner:
         self._notion_writer = notion_writer
 
     @classmethod
-    def from_config(cls, config, *, emit=None, db: DbBridge | None = None) -> "PipelineRunner":
+    def from_config(
+        cls, config, *, emit=None, event_bus=None, db: DbBridge | None = None
+    ) -> "PipelineRunner":
         """Build a runner with components constructed from *config*.
 
         Used by the reprocess route, which loads config fresh per request
@@ -228,6 +232,7 @@ class PipelineRunner:
         return cls(
             config,
             emit=emit,
+            event_bus=event_bus,
             db=db,
             diariser=diariser,
             md_writer=md_writer,
@@ -1173,12 +1178,19 @@ class PipelineRunner:
             return
         from src.action_items.repository import ActionItemRepository
         from src.insights.repository import InsightRepository
+        from src.notifications.dispatcher import NotificationDispatcher
+        from src.notifications.repository import NotificationRepository
 
         services = {
             "meeting": meeting,
             "insight_repo": InsightRepository(self._db.database),
             "action_items_repo": ActionItemRepository(self._db.database),
             "summarisation_config": self._config.summarisation,
+            "notification_dispatcher": NotificationDispatcher(
+                config=self._config.notifications,
+                repo=NotificationRepository(self._db.database),
+                event_bus=self._event_bus,
+            ),
         }
         executor = ActionExecutor(self._db.repo, self._emit, services=services)
         for rule in matched:

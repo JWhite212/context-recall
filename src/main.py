@@ -850,6 +850,7 @@ class ContextRecall:
         runner = PipelineRunner(
             self._config,
             emit=self._emit,
+            event_bus=self._event_bus,
             db=_OrchestratorDbBridge(self),
             transcriber=self._transcriber,
             summariser=self._summariser,

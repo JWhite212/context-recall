@@ -63,7 +63,7 @@ def _emit(event: dict) -> None:
 def _make_runner(config, emit, bridge) -> PipelineRunner:
     """Build the pipeline runner from fresh config (module-level seam
     so tests can substitute a fake runner)."""
-    return PipelineRunner.from_config(config, emit=emit, db=bridge)
+    return PipelineRunner.from_config(config, emit=emit, event_bus=_event_bus, db=bridge)
 
 
 def _stored_attendees(meeting) -> list[dict]:

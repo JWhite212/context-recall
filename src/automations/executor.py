@@ -3,13 +3,13 @@
 import asyncio
 import json
 import logging
+import time
 
 import httpx
 
 from src.automations.payload import build_circleback_payload, sign_payload
 from src.insights.extractor import InsightExtractor
 from src.notifications.channels.external import send_webhook
-from src.notifications.channels.macos import send as macos_send
 from src.transcriber import Transcript
 from src.utils.config import WebhookChannelConfig
 
@@ -120,7 +120,20 @@ class ActionExecutor:
         await send_webhook(cfg, title, body, "automation")
 
     async def _notify(self, action: dict, context: dict, rule: dict, meeting_id: str) -> None:
+        dispatcher = self._services.get("notification_dispatcher")
+        if dispatcher is None:
+            return
         title = context.get("title") or "Context Recall"
         body = action.get("message") or f"Automation '{rule.get('name')}' matched."
-        self._emit("notification", title=title, body=body, meeting_id=meeting_id)
-        await macos_send(title, body)
+        cooldown = action.get("notify_cooldown_minutes") or 60  # minutes; guards div-by-zero
+        now = time.time()
+        dedup_key = f"automation:{rule.get('name')}:{meeting_id}:{int(now // (cooldown * 60))}"
+        await dispatcher.notify(
+            type="automation",
+            title=title,
+            body=body,
+            priority="normal",
+            reference_type="meeting",
+            reference_id=meeting_id,
+            dedup_key=dedup_key,
+        )

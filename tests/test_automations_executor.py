@@ -43,12 +43,33 @@ def test_webhook_runs_only_with_side_effects():
         assert cfg.format == "generic"
 
 
-def test_notify_emits_and_banners():
+def test_notify_routes_through_dispatcher(monkeypatch):
     repo = MagicMock()
-    events = []
-    rule = {"name": "R", "actions": [{"type": "notify", "message": "heads up"}]}
-    with patch("src.automations.executor.macos_send", new=AsyncMock()) as banner:
-        ex = ActionExecutor(repo, emit=lambda et, **k: events.append((et, k)))
-        asyncio.run(ex.run_rule(rule, _ctx(), "m1", run_side_effects=True))
-        banner.assert_awaited_once()
-        assert events and events[0][0] == "notification"
+    calls = []
+
+    class _FakeDispatcher:
+        async def notify(self, **kwargs):
+            calls.append(kwargs)
+            return "notif-1"
+
+    # Belt-and-suspenders: no direct macOS banner, regardless of TDD phase.
+    monkeypatch.setattr("src.automations.executor.macos_send", AsyncMock(), raising=False)
+
+    rule = {
+        "name": "Weekly sync",
+        "actions": [{"type": "notify", "message": "heads up", "notify_cooldown_minutes": 30}],
+    }
+    ex = ActionExecutor(
+        repo,
+        emit=lambda *a, **k: None,
+        services={"notification_dispatcher": _FakeDispatcher()},
+    )
+    asyncio.run(ex.run_rule(rule, _ctx(), "m1", run_side_effects=True))
+
+    assert len(calls) == 1
+    call = calls[0]
+    assert call["type"] == "automation"
+    assert call["priority"] == "normal"
+    assert call["reference_type"] == "meeting"
+    assert call["reference_id"] == "m1"
+    assert call["dedup_key"].startswith("automation:Weekly sync:m1:")
