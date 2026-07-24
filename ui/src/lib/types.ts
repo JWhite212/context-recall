@@ -478,6 +478,10 @@ export type WSEvent =
       title?: string;
       body?: string;
       reference_id?: string | null;
+      /** Day-bucketed stable dedup key from the dispatcher; preferred over
+       *  `id` for toast dedup since id-less digest/reminder events would
+       *  otherwise collapse across days. */
+      dedup_key?: string | null;
     }
   | { type: "action_items.extracted"; meeting_id: string; count: number }
   | { type: "meeting.renamed"; meeting_id: string; title: string }

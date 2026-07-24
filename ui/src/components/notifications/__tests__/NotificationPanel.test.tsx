@@ -50,8 +50,17 @@ function row(partial: Partial<Row>): Row {
 }
 
 /** A stateful fetch stub that mutates an in-memory row set like the real API. */
-function installFetch(initial: Row[]) {
+function installFetch(
+  initial: Row[],
+  options: {
+    /** due_today/overdue counts served by /api/action-items/summary. */
+    summary?: { due_today: number; overdue: number };
+    /** Force PATCH /api/notifications/:id to fail (for rollback tests). */
+    failNotificationPatch?: boolean;
+  } = {},
+) {
   const rows = [...initial];
+  const summary = options.summary ?? { due_today: 0, overdue: 0 };
   const json = (b: unknown, status = 200) =>
     new Response(JSON.stringify(b), {
       status,
@@ -86,8 +95,16 @@ function installFetch(initial: Row[]) {
           }
         return json({ updated });
       }
+      if (url.includes("/api/action-items/summary")) {
+        return json(summary);
+      }
+      if (url.match(/\/api\/action-items\/[^/?]+$/) && method === "PATCH") {
+        summary.due_today = Math.max(0, summary.due_today - 1);
+        return json({ status: "done" });
+      }
       const patch = url.match(/\/api\/notifications\/([^/?]+)$/);
       if (patch && method === "PATCH") {
+        if (options.failNotificationPatch) return json({ error: "boom" }, 500);
         const id = decodeURIComponent(patch[1]);
         const body = JSON.parse((init?.body as string) || "{}");
         const target = rows.find((r) => r.id === id);
@@ -253,6 +270,65 @@ describe("NotificationPanel", () => {
       expect(screen.queryByText("Risk flagged")).not.toBeInTheDocument(),
     );
     expect(screen.getByText("Notes ready")).toBeInTheDocument();
+  });
+
+  it("marking an action-item notification done refreshes the digest card counts", async () => {
+    installFetch(
+      [
+        row({
+          id: "a",
+          type: "task_reminder",
+          title: "Follow up with Bob",
+          reference_type: "action_item",
+          reference_id: "ai1",
+        }),
+      ],
+      { summary: { due_today: 2, overdue: 1 } },
+    );
+
+    render(<NotificationPanel />, { wrapper: makeWrapper() });
+    openPanel();
+    await screen.findByText("Follow up with Bob");
+
+    // DigestCard mounts alongside the list and shows the initial counts.
+    await screen.findByText(/2 due today/i);
+
+    const targetRow = screen.getByText("Follow up with Bob").closest("li")!;
+    fireEvent.click(
+      within(targetRow).getByRole("button", { name: "Mark done" }),
+    );
+
+    // The stub decrements due_today by 1 once the action item is patched;
+    // the digest card must refetch (not just the notification list).
+    await waitFor(() =>
+      expect(screen.getByText(/1 due today/i)).toBeInTheDocument(),
+    );
+  });
+
+  it("rolls back the optimistic badge decrement when dismiss fails", async () => {
+    installFetch([row({ id: "a", title: "Notes ready" })], {
+      failNotificationPatch: true,
+    });
+    useAppStore.setState({ unreadNotifications: 1 });
+
+    render(<NotificationPanel />, { wrapper: makeWrapper() });
+    openPanel();
+    await screen.findByText("Notes ready");
+
+    const targetRow = screen.getByText("Notes ready").closest("li")!;
+    fireEvent.click(
+      within(targetRow).getByRole("button", { name: "Dismiss notification" }),
+    );
+
+    // Optimistic decrement fires immediately...
+    await waitFor(() =>
+      expect(useAppStore.getState().unreadNotifications).toBe(0),
+    );
+    // ...but the failed request must re-fetch the authoritative count
+    // rather than leaving the badge permanently under-counted.
+    await waitFor(() =>
+      expect(useAppStore.getState().unreadNotifications).toBe(1),
+    );
   });
 
   it("NotificationBadge reflects the single store source", () => {

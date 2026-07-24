@@ -115,12 +115,14 @@ export function NotificationPanel() {
     mutationFn: dismissNotification,
     onMutate: () => decrementNotifications(1),
     onSuccess: invalidate,
+    onError: invalidate,
   });
 
   const readOne = useMutation({
     mutationFn: markNotificationRead,
     onMutate: () => decrementNotifications(1),
     onSuccess: invalidate,
+    onError: invalidate,
   });
 
   const snooze = useMutation({
@@ -128,6 +130,7 @@ export function NotificationPanel() {
       snoozeNotification(id, minutes),
     onMutate: () => decrementNotifications(1),
     onSuccess: invalidate,
+    onError: invalidate,
   });
 
   const complete = useMutation({
@@ -139,6 +142,7 @@ export function NotificationPanel() {
     onSuccess: () => {
       invalidate();
       queryClient.invalidateQueries({ queryKey: ["action-items"] });
+      queryClient.invalidateQueries({ queryKey: ["action-items-summary"] });
     },
   });
 

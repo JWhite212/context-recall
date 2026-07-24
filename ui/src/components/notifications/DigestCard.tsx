@@ -22,7 +22,11 @@ export function DigestCard({ open }: DigestCardProps) {
     staleTime: 30_000,
   });
 
-  if (!data || (data.due_today === 0 && data.overdue === 0)) return null;
+  if (!data) return null;
+
+  const dueToday = data.due_today ?? 0;
+  const overdue = data.overdue ?? 0;
+  if (dueToday === 0 && overdue === 0) return null;
 
   const handleActivate = () => navigate("/action-items");
 
@@ -39,7 +43,7 @@ export function DigestCard({ open }: DigestCardProps) {
       }}
       className="mx-4 my-2 px-3 py-2 rounded-lg bg-status-error/10 border border-status-error/30 text-sm text-foreground cursor-pointer hover:bg-status-error/20 transition-colors"
     >
-      {data.due_today} due today &middot; {data.overdue} overdue
+      {dueToday} due today &middot; {overdue} overdue
     </div>
   );
 }
