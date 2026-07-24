@@ -96,3 +96,9 @@ def test_notifications_config_legacy_keys_still_parse(tmp_path: Path):
     # new fields fall back to defaults
     assert n.max_per_hour == 12
     assert n.macos_sound is False
+
+
+def test_notify_insights_defaults_off():
+    from src.utils.config import NotificationsConfig
+
+    assert NotificationsConfig().notify_insights is False
