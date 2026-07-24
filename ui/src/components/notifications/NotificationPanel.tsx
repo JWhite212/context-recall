@@ -10,6 +10,8 @@ import {
   markAllRead,
   clearAllNotifications,
   markNotificationRead,
+  snoozeNotification,
+  updateActionItem,
 } from "../../lib/api";
 import { useAppStore } from "../../stores/appStore";
 import type { AppNotification } from "../../lib/types";
@@ -119,6 +121,25 @@ export function NotificationPanel() {
     mutationFn: markNotificationRead,
     onMutate: () => decrementNotifications(1),
     onSuccess: invalidate,
+  });
+
+  const snooze = useMutation({
+    mutationFn: ({ id, minutes }: { id: string; minutes: number }) =>
+      snoozeNotification(id, minutes),
+    onMutate: () => decrementNotifications(1),
+    onSuccess: invalidate,
+  });
+
+  const complete = useMutation({
+    mutationFn: async (n: AppNotification) => {
+      if (n.reference_id)
+        await updateActionItem(n.reference_id, { status: "done" });
+      await dismissNotification(n.id);
+    },
+    onSuccess: () => {
+      invalidate();
+      queryClient.invalidateQueries({ queryKey: ["action-items"] });
+    },
   });
 
   const close = useCallback(() => setOpen(false), []);
@@ -240,6 +261,10 @@ export function NotificationPanel() {
                               n={n}
                               onDismiss={dismiss.mutate}
                               onClick={handleRowClick}
+                              onSnooze={(id, minutes) =>
+                                snooze.mutate({ id, minutes })
+                              }
+                              onComplete={complete.mutate}
                             />
                           </li>
                         ))}
@@ -258,6 +283,10 @@ export function NotificationPanel() {
                               n={n}
                               onDismiss={dismiss.mutate}
                               onClick={handleRowClick}
+                              onSnooze={(id, minutes) =>
+                                snooze.mutate({ id, minutes })
+                              }
+                              onComplete={complete.mutate}
                             />
                           </li>
                         ))}
