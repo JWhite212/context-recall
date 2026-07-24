@@ -447,6 +447,7 @@ notifications:
   # --- Digest ---
   task_digest: "daily"  # "daily" or "off".
   digest_time: "08:00"  # Local HH:MM the daily digest fires.
+  notify_insights: false # opt-in: notify once per meeting when insights are extracted
 
   # --- Cadence / dedup ---
   overdue_recheck_minutes: 360  # Real cadence for the overdue sweep.

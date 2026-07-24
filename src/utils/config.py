@@ -370,6 +370,8 @@ class NotificationsConfig:
     # digest
     task_digest: str = "daily"
     digest_time: str = "08:00"
+    # opt-in: fire one summary notification per meeting when insights are extracted
+    notify_insights: bool = False
     # cadence / dedup
     overdue_recheck_minutes: int = 360
     dedup_window_minutes: int = 60
