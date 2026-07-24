@@ -349,8 +349,32 @@ class NotificationsConfig:
     enabled: bool = True
     in_app: bool = True
     macos: bool = True
+    macos_sound: bool = False
     webhook: WebhookChannelConfig = field(default_factory=WebhookChannelConfig)
     email: EmailChannelConfig = field(default_factory=EmailChannelConfig)
+    # per-type mute (list of event types to silence entirely)
+    muted_types: list = field(default_factory=list)
+    # routing
+    macos_min_priority: str = "normal"
+    external_min_priority: str = "high"
+    # rate limits
+    max_per_hour: int = 12
+    per_type_max_per_hour: dict = field(default_factory=dict)
+    # quiet hours
+    quiet_hours_enabled: bool = True
+    quiet_start: str = "22:00"
+    quiet_end: str = "08:00"
+    # digest
+    task_digest: str = "daily"
+    digest_time: str = "08:00"
+    # cadence / dedup
+    overdue_recheck_minutes: int = 360
+    dedup_window_minutes: int = 60
+    # retention
+    retention_days: int = 30
+    dismissed_retention_days: int = 7
+    max_rows: int = 500
+    # Legacy — parsed for backward-compat but no longer drive cadence.
     default_reminder_before_due: str = "1d"
     overdue_check_interval: str = "6h"
 

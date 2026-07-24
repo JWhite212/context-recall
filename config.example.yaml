@@ -424,9 +424,37 @@ notifications:
     to_address: ""
     max_per_day: 3  # Throttle: max emails per day
 
-  # Reminder timing.
+  # Reminder timing (legacy; parsed but no longer drives cadence).
   default_reminder_before_due: "1d"
   overdue_check_interval: "6h"
+
+  # --- Behaviour ---
+  macos_sound: false  # Play a sound with macOS banners (off by default).
+  muted_types: []  # Event types to silence entirely, e.g. ["task_overdue"].
+  macos_min_priority: "normal"  # Min priority that may raise a macOS banner.
+  external_min_priority: "high"  # Min priority for webhook/email delivery.
+
+  # --- Rate limits ---
+  max_per_hour: 12  # Global cap on notifications per type per hour.
+  per_type_max_per_hour: {}  # Per-type overrides, e.g. {automation: 4}.
+
+  # --- Quiet hours ---
+  quiet_hours_enabled: true  # Suppress banners/sound during quiet hours.
+  quiet_start: "22:00"  # Local HH:MM.
+  quiet_end: "08:00"  # Local HH:MM (window may wrap past midnight).
+
+  # --- Digest ---
+  task_digest: "daily"  # "daily" or "off".
+  digest_time: "08:00"  # Local HH:MM the daily digest fires.
+
+  # --- Cadence / dedup ---
+  overdue_recheck_minutes: 360  # Real cadence for the overdue sweep.
+  dedup_window_minutes: 60  # Collapse duplicate events within this window.
+
+  # --- Retention ---
+  retention_days: 30  # Prune anything older than this.
+  dismissed_retention_days: 7  # Prune dismissed rows older than this.
+  max_rows: 500  # Hard cap; delete oldest rows beyond this.
 
 # --- Meeting Preparation ---
 # Automatic pre-meeting briefings with context from past meetings.
