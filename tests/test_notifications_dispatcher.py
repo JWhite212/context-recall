@@ -215,3 +215,58 @@ async def test_email_cap_drops_email_past_max_per_day(notif_repo, event_bus, stu
     items = await notif_repo.list_notifications(limit=10)  # newest first
     assert "email" not in items[0]["channels"]
     assert "email" in items[1]["channels"]
+
+
+# --- Fix 1: dedup gate BEFORE channel delivery ---------------------------------
+@pytest.mark.asyncio
+async def test_reprocess_does_not_redeliver_to_macos(notif_repo, event_bus, stub_channels):
+    """A second notify() call carrying the same dedup_key (e.g. a reprocess
+    re-emitting pipeline.complete/pipeline.error) must short-circuit BEFORE any
+    channel delivery. The DB-level ON CONFLICT(dedup_key) alone only prevents a
+    duplicate row -- it does not stop a duplicate macOS banner/webhook/email,
+    because delivery currently happens before the row is created."""
+    config = NotificationsConfig(enabled=True, in_app=True, macos=True, macos_min_priority="low")
+    d = _make(config, notif_repo, event_bus)
+    kwargs = dict(
+        type="meeting_failed",
+        title="Failed",
+        body="boom",
+        priority="high",
+        reference_id="m1",
+        dedup_key="meeting_failed:m1:reprocess",
+    )
+    first = await d.notify(**kwargs)
+    second = await d.notify(**kwargs)
+    assert first is not None
+    assert second is None
+    assert len(stub_channels["macos"]) == 1
+
+
+# --- Fix 3: pin the server -> client in-app WS payload contract ----------------
+@pytest.mark.asyncio
+async def test_in_app_ws_payload_contract(notif_repo, event_bus):
+    """Locks the exact shape of the in-app WS event the UI toast/badge/routing
+    depend on: a stable ``dedup_key`` must ride along with the rest of the
+    fields the frontend already keys off of."""
+    captured: list[dict] = []
+    event_bus.subscribe_sync(captured.append)
+
+    config = NotificationsConfig(enabled=True, in_app=True, macos=False)
+    d = _make(config, notif_repo, event_bus)
+    notif_id = await d.notify(type="meeting_processed", title="T", body="B", reference_id="m1")
+
+    assert notif_id is not None
+    assert len(captured) == 1
+    event = dict(captured[0])
+    timestamp = event.pop("timestamp", None)
+    assert timestamp is not None
+    dedup_key = event.get("dedup_key")
+    assert dedup_key is not None
+    assert event == {
+        "type": "notification",
+        "notification_type": "meeting_processed",
+        "title": "T",
+        "body": "B",
+        "reference_id": "m1",
+        "dedup_key": dedup_key,
+    }
