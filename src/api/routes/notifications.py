@@ -1,5 +1,7 @@
 """API routes for notification management."""
 
+import time
+
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
@@ -20,17 +22,28 @@ def _get_repo() -> NotificationRepository:
     return _repo
 
 
-class DismissRequest(BaseModel):
-    status: str = "dismissed"
-
-
-class ClearAllRequest(BaseModel):
+class BulkRequest(BaseModel):
     type: str | None = None
 
 
+class NotificationActionRequest(BaseModel):
+    action: str
+    snooze_minutes: int | None = None
+
+
 @router.get("")
-async def list_notifications(limit: int = 50, offset: int = 0, status: str | None = None):
-    items = await _get_repo().list_notifications(limit=limit, offset=offset, status=status)
+async def list_notifications(
+    limit: int = 50,
+    offset: int = 0,
+    type: str | None = None,
+    include_dismissed: bool = False,
+):
+    items = await _get_repo().list_notifications(
+        limit=limit,
+        offset=offset,
+        type=type,
+        include_dismissed=include_dismissed,
+    )
     return {"notifications": items}
 
 
@@ -40,14 +53,30 @@ async def unread_count():
     return {"count": count}
 
 
-@router.patch("/{notif_id}")
-async def dismiss_notification(notif_id: str, body: DismissRequest):
-    await _get_repo().dismiss(notif_id, status=body.status)
-    return {"status": body.status}
+@router.post("/read-all")
+async def read_all(body: BulkRequest):
+    updated = await _get_repo().mark_all_read(type=body.type)
+    return {"updated": updated}
 
 
 @router.post("/clear-all")
-async def clear_all(body: ClearAllRequest | None = None):
-    type_filter = body.type if body is not None else None
-    updated = await _get_repo().dismiss_all(type=type_filter)
+async def clear_all(body: BulkRequest):
+    updated = await _get_repo().dismiss_all(type=body.type)
     return {"updated": updated}
+
+
+@router.patch("/{notif_id}")
+async def update_notification(notif_id: str, body: NotificationActionRequest):
+    repo = _get_repo()
+    if body.action == "read":
+        await repo.mark_read(notif_id)
+        return {"status": "read"}
+    if body.action == "dismiss":
+        await repo.dismiss(notif_id)
+        return {"status": "dismissed"}
+    if body.action == "snooze":
+        minutes = body.snooze_minutes if body.snooze_minutes is not None else 60
+        until = time.time() + minutes * 60
+        await repo.snooze(notif_id, until)
+        return {"status": "unread", "snoozed_until": until}
+    raise HTTPException(status_code=422, detail=f"Unknown action: {body.action}")
