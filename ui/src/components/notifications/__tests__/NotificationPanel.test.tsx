@@ -147,6 +147,76 @@ describe("NotificationPanel", () => {
     );
   });
 
+  it("opening the panel does NOT auto-mark everything read", async () => {
+    const fetchMock = installFetch([
+      row({ id: "a", title: "Notes ready" }),
+      row({ id: "b", type: "task_overdue", title: "Task overdue" }),
+    ]);
+    useAppStore.setState({ unreadNotifications: 2 });
+
+    render(<NotificationPanel />, { wrapper: makeWrapper() });
+    openPanel();
+    await screen.findByText("Notes ready");
+
+    // Give any (incorrect) auto-mark-all effect a chance to fire.
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([u]) =>
+          u.toString().includes("/api/notifications"),
+        ),
+      ).toBe(true),
+    );
+
+    expect(
+      fetchMock.mock.calls.some(([u]) => u.toString().includes("/read-all")),
+    ).toBe(false);
+    expect(useAppStore.getState().unreadNotifications).toBe(2);
+  });
+
+  it("clicking a row marks only that item read and navigates by reference", async () => {
+    const fetchMock = installFetch([
+      row({
+        id: "a",
+        title: "Notes ready",
+        reference_type: "meeting",
+        reference_id: "m1",
+      }),
+      row({ id: "b", type: "task_overdue", title: "Task overdue" }),
+    ]);
+    useAppStore.setState({ unreadNotifications: 2 });
+
+    render(<NotificationPanel />, { wrapper: makeWrapper() });
+    openPanel();
+    await screen.findByText("Notes ready");
+
+    const targetRow = screen.getByText("Notes ready").closest("li")!;
+    fireEvent.click(within(targetRow).getByTestId("notification-body"));
+
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([u, i]) => {
+          const url = u.toString();
+          const body = (i as RequestInit)?.body;
+          return (
+            url.endsWith("/api/notifications/a") &&
+            (i as RequestInit)?.method === "PATCH" &&
+            typeof body === "string" &&
+            JSON.parse(body).action === "read"
+          );
+        }),
+      ).toBe(true),
+    );
+
+    // Only the clicked item was marked read — not a bulk read-all.
+    expect(
+      fetchMock.mock.calls.some(([u]) => u.toString().includes("/read-all")),
+    ).toBe(false);
+
+    await waitFor(() =>
+      expect(useAppStore.getState().unreadNotifications).toBe(1),
+    );
+  });
+
   it("filter chips filter the visible rows", async () => {
     installFetch([
       row({ id: "a", type: "meeting_processed", title: "Notes ready" }),
