@@ -183,3 +183,80 @@ async def test_snooze_resets_to_unread(notif_repo):
     assert row["status"] == "unread"
     assert row["read_at"] is None
     assert abs(row["snoozed_until"] - future) < 1
+
+
+async def _insert_notif(
+    repo, *, nid, ntype="task_overdue", status="unread", channels='["in_app"]', created_at=0.0
+):
+    """Insert a row with a controlled created_at/status/channels (NULL dedup_key)."""
+    await repo._db.conn.execute(
+        "INSERT INTO notifications "
+        "(id, type, channel, channels, title, body, priority, status, created_at) "
+        "VALUES (?, ?, 'in_app', ?, 't', 'b', 'normal', ?, ?)",
+        (nid, ntype, channels, status, created_at),
+    )
+    await repo._db.conn.commit()
+
+
+@pytest.mark.asyncio
+async def test_count_recent(notif_repo):
+    now = 5_000_000_000.0
+    await _insert_notif(notif_repo, nid="r1", ntype="task_overdue", created_at=now - 100)
+    await _insert_notif(notif_repo, nid="r2", ntype="task_overdue", created_at=now - 5000)
+    await _insert_notif(notif_repo, nid="r3", ntype="insight", created_at=now - 50)
+    # Last hour, type task_overdue -> only r1 (r2 too old, r3 wrong type).
+    assert await notif_repo.count_recent("task_overdue", now - 3600) == 1
+
+
+@pytest.mark.asyncio
+async def test_count_channel_since(notif_repo):
+    now = 5_000_000_000.0
+    await _insert_notif(notif_repo, nid="e1", channels='["email","in_app"]', created_at=now - 10)
+    await _insert_notif(notif_repo, nid="e2", channels='["in_app"]', created_at=now - 10)
+    await _insert_notif(
+        notif_repo, nid="e3", channels='["email"]', status="failed", created_at=now - 10
+    )
+    # e1 counts; e2 has no email; e3 failed doesn't count.
+    assert await notif_repo.count_channel_since("email", now - 3600) == 1
+    # Substring must not false-match ("app" vs "in_app").
+    assert await notif_repo.count_channel_since("app", now - 3600) == 0
+
+
+@pytest.mark.asyncio
+async def test_prune_dismissed_retention(notif_repo):
+    now = 5_000_000_000.0
+    await _insert_notif(notif_repo, nid="d_old", status="dismissed", created_at=now - 10 * 86400)
+    await _insert_notif(notif_repo, nid="d_new", status="dismissed", created_at=now - 2 * 86400)
+    deleted = await notif_repo.prune(
+        now=now, retention_days=365, dismissed_retention_days=7, max_rows=500
+    )
+    assert deleted == 1
+    cur = await notif_repo._db.conn.execute("SELECT id FROM notifications")
+    assert {r[0] for r in await cur.fetchall()} == {"d_new"}
+
+
+@pytest.mark.asyncio
+async def test_prune_age_retention(notif_repo):
+    now = 5_000_000_000.0
+    await _insert_notif(notif_repo, nid="old", status="unread", created_at=now - 40 * 86400)
+    await _insert_notif(notif_repo, nid="fresh", status="unread", created_at=now - 5 * 86400)
+    deleted = await notif_repo.prune(
+        now=now, retention_days=30, dismissed_retention_days=7, max_rows=500
+    )
+    assert deleted == 1
+    cur = await notif_repo._db.conn.execute("SELECT id FROM notifications")
+    assert {r[0] for r in await cur.fetchall()} == {"fresh"}
+
+
+@pytest.mark.asyncio
+async def test_prune_max_rows_cap(notif_repo):
+    now = 5_000_000_000.0
+    for i in range(5):  # m0 newest ... m4 oldest
+        await _insert_notif(notif_repo, nid=f"m{i}", status="unread", created_at=now - i * 100)
+    # All recent, none dismissed -> only the hard cap deletes.
+    deleted = await notif_repo.prune(
+        now=now, retention_days=365, dismissed_retention_days=365, max_rows=2
+    )
+    assert deleted == 3
+    cur = await notif_repo._db.conn.execute("SELECT id FROM notifications ORDER BY created_at DESC")
+    assert [r[0] for r in await cur.fetchall()] == ["m0", "m1"]  # two newest survive
