@@ -76,7 +76,7 @@ interface AppState {
 
   /** Unread notification count. */
   unreadNotifications: number;
-  incrementNotifications: () => void;
+  decrementNotifications: (n?: number) => void;
   setUnreadNotifications: (count: number) => void;
 
   /** Handle a WebSocket event. */
@@ -112,8 +112,10 @@ export const useAppStore = create<AppState>((set) => ({
     set((state) => ({ warnings: state.warnings.filter((w) => w.id !== id) })),
 
   unreadNotifications: 0,
-  incrementNotifications: () =>
-    set((state) => ({ unreadNotifications: state.unreadNotifications + 1 })),
+  decrementNotifications: (n = 1) =>
+    set((state) => ({
+      unreadNotifications: Math.max(0, state.unreadNotifications - n),
+    })),
   setUnreadNotifications: (count) => set({ unreadNotifications: count }),
 
   handleEvent: (event) => {
@@ -216,9 +218,8 @@ export const useAppStore = create<AppState>((set) => ({
         }));
         break;
       case "notification":
-        set((state) => ({
-          unreadNotifications: state.unreadNotifications + 1,
-        }));
+        // Badge is single-source: App.tsx invalidates the unread-count query
+        // on this event, which refetches the authoritative count. No local +1.
         break;
     }
   },
