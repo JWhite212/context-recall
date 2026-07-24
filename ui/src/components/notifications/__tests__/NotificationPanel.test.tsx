@@ -1,0 +1,199 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import {
+  render,
+  screen,
+  waitFor,
+  fireEvent,
+  within,
+} from "@testing-library/react";
+
+import { NotificationPanel } from "../NotificationPanel";
+import { NotificationBadge } from "../NotificationBadge";
+import { useAppStore } from "../../../stores/appStore";
+import { makeWrapper } from "../../../test/queryWrapper";
+
+interface Row {
+  id: string;
+  type: string;
+  title: string;
+  status: string;
+  created_at: number;
+  body: string | null;
+  priority: string;
+  reference_type: string | null;
+  reference_id: string | null;
+  channels: string[];
+  group_key: string | null;
+  read_at: number | null;
+  snoozed_until: number | null;
+  sent_at: number | null;
+}
+
+function row(partial: Partial<Row>): Row {
+  return {
+    id: "n1",
+    type: "meeting_processed",
+    title: "Notes ready",
+    status: "unread",
+    created_at: 1_600_000_000, // fixed epoch — deterministic test input
+    body: null,
+    priority: "normal",
+    reference_type: null,
+    reference_id: null,
+    channels: ["in_app"],
+    group_key: null,
+    read_at: null,
+    snoozed_until: null,
+    sent_at: null,
+    ...partial,
+  };
+}
+
+/** A stateful fetch stub that mutates an in-memory row set like the real API. */
+function installFetch(initial: Row[]) {
+  const rows = [...initial];
+  const json = (b: unknown, status = 200) =>
+    new Response(JSON.stringify(b), {
+      status,
+      headers: { "content-type": "application/json" },
+    });
+
+  const fetchMock = vi.fn(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input.toString();
+      const method = init?.method ?? "GET";
+
+      if (url.includes("/api/notifications/unread-count")) {
+        return json({
+          count: rows.filter((r) => r.status === "unread").length,
+        });
+      }
+      if (url.includes("/api/notifications/read-all") && method === "POST") {
+        let updated = 0;
+        for (const r of rows)
+          if (r.status === "unread") {
+            r.status = "read";
+            updated++;
+          }
+        return json({ updated });
+      }
+      if (url.includes("/api/notifications/clear-all") && method === "POST") {
+        let updated = 0;
+        for (const r of rows)
+          if (r.status !== "dismissed") {
+            r.status = "dismissed";
+            updated++;
+          }
+        return json({ updated });
+      }
+      const patch = url.match(/\/api\/notifications\/([^/?]+)$/);
+      if (patch && method === "PATCH") {
+        const id = decodeURIComponent(patch[1]);
+        const body = JSON.parse((init?.body as string) || "{}");
+        const target = rows.find((r) => r.id === id);
+        if (target && body.action === "dismiss") target.status = "dismissed";
+        if (target && body.action === "read") target.status = "read";
+        return json({ status: body.action });
+      }
+      if (url.includes("/api/notifications")) {
+        return json({
+          notifications: rows.filter((r) => r.status !== "dismissed"),
+        });
+      }
+      return json({});
+    },
+  );
+  globalThis.fetch = fetchMock as unknown as typeof fetch;
+  return fetchMock;
+}
+
+function openPanel() {
+  fireEvent(window, new Event("toggle-notifications"));
+}
+
+describe("NotificationPanel", () => {
+  const originalFetch = globalThis.fetch;
+
+  beforeEach(() => useAppStore.setState({ unreadNotifications: 0 }));
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    useAppStore.setState({ unreadNotifications: 0 });
+  });
+
+  it("marks all read and zeroes the badge", async () => {
+    const fetchMock = installFetch([
+      row({ id: "a", title: "Notes ready" }),
+      row({ id: "b", type: "task_overdue", title: "Task overdue" }),
+    ]);
+    useAppStore.setState({ unreadNotifications: 2 });
+
+    render(<NotificationPanel />, { wrapper: makeWrapper() });
+    openPanel();
+    await screen.findByText("Notes ready");
+
+    fireEvent.click(screen.getByRole("button", { name: "Mark all read" }));
+
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(
+          ([u, i]) =>
+            u.toString().includes("/read-all") &&
+            (i as RequestInit)?.method === "POST",
+        ),
+      ).toBe(true),
+    );
+    await waitFor(() =>
+      expect(useAppStore.getState().unreadNotifications).toBe(0),
+    );
+  });
+
+  it("filter chips filter the visible rows", async () => {
+    installFetch([
+      row({ id: "a", type: "meeting_processed", title: "Notes ready" }),
+      row({ id: "b", type: "task_overdue", title: "Task overdue" }),
+    ]);
+
+    render(<NotificationPanel />, { wrapper: makeWrapper() });
+    openPanel();
+    await screen.findByText("Notes ready");
+    expect(screen.getByText("Task overdue")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Meetings" }));
+
+    expect(screen.getByText("Notes ready")).toBeInTheDocument();
+    expect(screen.queryByText("Task overdue")).not.toBeInTheDocument();
+  });
+
+  it("dismiss removes a row", async () => {
+    installFetch([
+      row({ id: "a", title: "Notes ready" }),
+      row({ id: "b", type: "insight", title: "Risk flagged" }),
+    ]);
+
+    render(<NotificationPanel />, { wrapper: makeWrapper() });
+    openPanel();
+    await screen.findByText("Risk flagged");
+
+    const riskRow = screen.getByText("Risk flagged").closest("li")!;
+    fireEvent.click(
+      within(riskRow).getByRole("button", { name: "Dismiss notification" }),
+    );
+
+    await waitFor(() =>
+      expect(screen.queryByText("Risk flagged")).not.toBeInTheDocument(),
+    );
+    expect(screen.getByText("Notes ready")).toBeInTheDocument();
+  });
+
+  it("NotificationBadge reflects the single store source", () => {
+    useAppStore.setState({ unreadNotifications: 3 });
+    const { rerender } = render(<NotificationBadge />, {
+      wrapper: makeWrapper(),
+    });
+    expect(screen.getByText("3")).toBeInTheDocument();
+
+    useAppStore.setState({ unreadNotifications: 0 });
+    rerender(<NotificationBadge />);
+    expect(screen.queryByText("3")).not.toBeInTheDocument();
+  });
+});

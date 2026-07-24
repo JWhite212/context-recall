@@ -117,6 +117,7 @@ function AppShell() {
       }
       if (event.type === "notification") {
         queryClient.invalidateQueries({ queryKey: ["notifications-unread"] });
+        queryClient.invalidateQueries({ queryKey: ["notifications"] });
       }
     },
     [handleEvent],
