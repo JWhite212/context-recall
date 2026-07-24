@@ -855,18 +855,55 @@ export async function refreshAnalytics(): Promise<void> {
 
 export async function getNotifications(
   limit = 50,
+  opts?: { type?: string; includeDismissed?: boolean },
 ): Promise<NotificationsResponse> {
-  return request<NotificationsResponse>(`/api/notifications?limit=${limit}`);
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (opts?.type) params.set("type", opts.type);
+  if (opts?.includeDismissed) params.set("include_dismissed", "true");
+  return request<NotificationsResponse>(`/api/notifications?${params}`);
 }
 
 export async function getUnreadCount(): Promise<UnreadCountResponse> {
   return request<UnreadCountResponse>("/api/notifications/unread-count");
 }
 
+export async function markNotificationRead(id: string): Promise<void> {
+  await request(`/api/notifications/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify({ action: "read" }),
+  });
+}
+
 export async function dismissNotification(id: string): Promise<void> {
   await request(`/api/notifications/${encodeURIComponent(id)}`, {
     method: "PATCH",
-    body: JSON.stringify({ status: "dismissed" }),
+    body: JSON.stringify({ action: "dismiss" }),
+  });
+}
+
+export async function snoozeNotification(
+  id: string,
+  minutes: number,
+): Promise<void> {
+  await request(`/api/notifications/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify({ action: "snooze", snooze_minutes: minutes }),
+  });
+}
+
+export async function markAllRead(type?: string): Promise<{ updated: number }> {
+  return request<{ updated: number }>("/api/notifications/read-all", {
+    method: "POST",
+    body: JSON.stringify(type ? { type } : {}),
+  });
+}
+
+export async function clearAllNotifications(
+  type?: string,
+): Promise<{ updated: number }> {
+  return request<{ updated: number }>("/api/notifications/clear-all", {
+    method: "POST",
+    body: JSON.stringify(type ? { type } : {}),
   });
 }
 
