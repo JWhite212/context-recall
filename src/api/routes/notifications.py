@@ -24,6 +24,10 @@ class DismissRequest(BaseModel):
     status: str = "dismissed"
 
 
+class ClearAllRequest(BaseModel):
+    type: str | None = None
+
+
 @router.get("")
 async def list_notifications(limit: int = 50, offset: int = 0, status: str | None = None):
     items = await _get_repo().list_notifications(limit=limit, offset=offset, status=status)
@@ -40,3 +44,10 @@ async def unread_count():
 async def dismiss_notification(notif_id: str, body: DismissRequest):
     await _get_repo().dismiss(notif_id, status=body.status)
     return {"status": body.status}
+
+
+@router.post("/clear-all")
+async def clear_all(body: ClearAllRequest | None = None):
+    type_filter = body.type if body is not None else None
+    updated = await _get_repo().dismiss_all(type=type_filter)
+    return {"updated": updated}
