@@ -20,7 +20,7 @@ async def test_v23_db_migrates_to_v24_with_calendar_event_uid(tmp_path):
     await db2.connect()
     try:
         cur = await db2.conn.execute("PRAGMA user_version")
-        assert (await cur.fetchone())[0] == SCHEMA_VERSION == 24
+        assert (await cur.fetchone())[0] == SCHEMA_VERSION
         # Column exists and defaults to ''.
         cur = await db2.conn.execute("SELECT calendar_event_uid FROM meetings WHERE id = 'm1'")
         assert (await cur.fetchone())["calendar_event_uid"] == ""
@@ -43,6 +43,6 @@ async def test_v24_migration_survives_missing_meetings_table(tmp_path):
     await db2.connect()  # must not raise
     try:
         cur = await db2.conn.execute("PRAGMA user_version")
-        assert (await cur.fetchone())[0] == SCHEMA_VERSION == 24
+        assert (await cur.fetchone())[0] == SCHEMA_VERSION
     finally:
         await db2.close()

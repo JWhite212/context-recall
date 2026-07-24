@@ -23,7 +23,7 @@ logger = logging.getLogger("contextrecall.db")
 DEFAULT_DB_DIR = app_support_dir()
 DEFAULT_DB_PATH = db_path()
 
-SCHEMA_VERSION = 24
+SCHEMA_VERSION = 25
 
 _vec_available = False
 
@@ -200,18 +200,27 @@ CREATE TABLE IF NOT EXISTS notifications (
     id TEXT PRIMARY KEY,
     type TEXT NOT NULL,
     reference_id TEXT,
+    reference_type TEXT,
     channel TEXT NOT NULL,
+    channels TEXT,
     title TEXT NOT NULL,
     body TEXT,
-    status TEXT NOT NULL DEFAULT 'pending',
+    priority TEXT NOT NULL DEFAULT 'normal',
+    status TEXT NOT NULL DEFAULT 'unread',
+    dedup_key TEXT,
+    group_key TEXT,
     scheduled_at REAL,
     sent_at REAL,
+    read_at REAL,
+    snoozed_until REAL,
     created_at REAL NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_notifications_type ON notifications(type);
 CREATE INDEX IF NOT EXISTS idx_notifications_status ON notifications(status);
 CREATE INDEX IF NOT EXISTS idx_notifications_reference ON notifications(reference_id);
+CREATE INDEX IF NOT EXISTS idx_notifications_created_at ON notifications(created_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_notifications_dedup ON notifications(dedup_key);
 """
 
 PREP_BRIEFINGS_SQL = """
@@ -997,5 +1006,55 @@ class Database:
             await self.conn.commit()
             logger.info("Database migrated to version 24 (recording↔calendar link)")
             current_version = 24
+
+        if current_version < 25:
+            # Notifications redesign (v25): one-row-per-event lifecycle, DB-level
+            # dedup, retention indexing. SQLite cannot ADD COLUMN with UNIQUE, so
+            # add plain columns then a separate unique index. Each ALTER is guarded
+            # on the column being absent so a fresh install (whose NOTIFICATIONS_SQL
+            # already carries these columns) re-entering this block is a safe no-op.
+            cur = await self.conn.execute("PRAGMA table_info(notifications)")
+            notif_cols = {row[1] for row in await cur.fetchall()}
+            new_notification_columns = (
+                ("read_at", "REAL"),
+                ("dedup_key", "TEXT"),
+                ("group_key", "TEXT"),
+                ("reference_type", "TEXT"),
+                ("priority", "TEXT NOT NULL DEFAULT 'normal'"),
+                ("channels", "TEXT"),
+                ("snoozed_until", "REAL"),
+            )
+            for name, decl in new_notification_columns:
+                if name not in notif_cols:
+                    await self.conn.execute(f"ALTER TABLE notifications ADD COLUMN {name} {decl}")
+            await self.conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_notifications_created_at "
+                "ON notifications(created_at)"
+            )
+            # Partial-unique semantics: SQLite treats NULLs as distinct, so many
+            # NULL dedup_keys coexist while non-null keys are unique.
+            await self.conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_notifications_dedup "
+                "ON notifications(dedup_key)"
+            )
+            # Backfill legacy status: delivered rows become 'unread'; leave
+            # 'dismissed'/'failed' as-is.
+            await self.conn.execute("UPDATE notifications SET status='unread' WHERE status='sent'")
+            # action_items transition tracking so overdue notifies once. Guard on
+            # the table existing (mirrors the v21/v22/v24 defensive checks).
+            cur = await self.conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='action_items'"
+            )
+            if await cur.fetchone() is not None:
+                cur = await self.conn.execute("PRAGMA table_info(action_items)")
+                ai_cols = {row[1] for row in await cur.fetchall()}
+                if "overdue_notified_at" not in ai_cols:
+                    await self.conn.execute(
+                        "ALTER TABLE action_items ADD COLUMN overdue_notified_at REAL"
+                    )
+            await self.conn.execute("PRAGMA user_version = 25")
+            await self.conn.commit()
+            logger.info("Database migrated to version 25 (notifications redesign)")
+            current_version = 25
         else:
             logger.debug("Database schema up to date (version %d)", current_version)
