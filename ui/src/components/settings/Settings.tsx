@@ -24,6 +24,7 @@ import { InsightsSection } from "./InsightsSection";
 import { AutomationsSection } from "./AutomationsSection";
 import { CalendarsSection } from "./CalendarsSection";
 import { AutoArmSection } from "./AutoArmSection";
+import { NotificationsSection } from "./NotificationsSection";
 
 /* ------------------------------------------------------------------ */
 /*  Section navigation definitions                                    */
@@ -2007,6 +2008,8 @@ export function Settings() {
               />
             </Field>
           </Section>
+
+          <NotificationsSection id="notifications-rules" />
 
           {/* Logging */}
           <Section id="logging" title="Logging">
