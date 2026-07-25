@@ -57,7 +57,7 @@ def _events_from_extracted(
     EventKit's eventIdentifier is shared across recurring occurrences.
     """
     events: list[CalendarEvent] = []
-    by_mid: dict = {}  # meeting_id -> index into events
+    by_mid: dict = {}  # (meeting_id, int(start)) -> index into events
     by_tt: dict = {}  # (title, int(start), int(end)) -> index into events
     for e in extracted:
         if e.get("is_all_day"):
@@ -92,11 +92,15 @@ def _events_from_extracted(
         # even when only one copy parsed the join link. A shared meeting_id is
         # authoritative; two DISTINCT non-empty meeting_ids in the same slot are
         # genuinely different meetings and stay apart. The richer copy (one that
-        # carries a join link / meeting id) wins.
+        # carries a join link / meeting id) wins. The meeting_id key is scoped to
+        # the start time: a recurring meeting shares ONE meeting_id across every
+        # occurrence, so keying on meeting_id alone collapsed distinct occurrences
+        # (wide month ranges lost later days while day views still showed them).
         tkey = (title.strip().lower(), int(start_ts), int(end_ts))
+        mkey = (meeting_id, int(start_ts)) if meeting_id else None
         dup_idx = None
-        if meeting_id and meeting_id in by_mid:
-            dup_idx = by_mid[meeting_id]
+        if mkey is not None and mkey in by_mid:
+            dup_idx = by_mid[mkey]
         elif tkey in by_tt:
             cand_mid = events[by_tt[tkey]].meeting_id
             if not (meeting_id and cand_mid and meeting_id != cand_mid):
@@ -108,13 +112,13 @@ def _events_from_extracted(
             merged = events[dup_idx]
             by_tt[tkey] = dup_idx
             if merged.meeting_id:
-                by_mid[merged.meeting_id] = dup_idx
+                by_mid[(merged.meeting_id, int(merged.start_ts))] = dup_idx
             continue
         idx = len(events)
         events.append(candidate)
         by_tt[tkey] = idx
-        if meeting_id:
-            by_mid[meeting_id] = idx
+        if mkey is not None:
+            by_mid[mkey] = idx
     events.sort(key=lambda ev: ev.start_ts)
     return events
 
