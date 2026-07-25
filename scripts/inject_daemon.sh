@@ -62,9 +62,19 @@ echo "==> Re-sealing outer app (tier: $CR_SIGN_TIER)"
 if [ "$CR_SIGN_IDENTITY" = "-" ]; then
     codesign --force --sign - "$APP"
 elif [ "$CR_HARDENED" = "1" ]; then
-    codesign --force --sign "$CR_SIGN_IDENTITY" --options runtime --timestamp \
-        --entitlements "$APP_ENTITLEMENTS" "$APP" \
-        || { echo "    WARNING: Developer ID re-seal failed; ad-hoc."; codesign --force --sign - "$APP"; }
+    # Apple's secure-timestamp server intermittently drops requests ("A
+    # timestamp was expected but was not found"). A transient miss must NOT
+    # degrade the app to ad-hoc (which fails notarization), so retry first.
+    _resealed=0
+    for _attempt in 1 2 3 4 5; do
+        if codesign --force --sign "$CR_SIGN_IDENTITY" --options runtime --timestamp \
+            --entitlements "$APP_ENTITLEMENTS" "$APP"; then
+            _resealed=1; break
+        fi
+        echo "    re-seal attempt $_attempt failed (timestamp?); retrying in 5s…"
+        sleep 5
+    done
+    [ "$_resealed" = "1" ] || { echo "    WARNING: Developer ID re-seal failed after retries; ad-hoc."; codesign --force --sign - "$APP"; }
 else
     codesign --force --sign "$CR_SIGN_IDENTITY" --timestamp=none "$APP" \
         || { echo "    WARNING: self-signed re-seal failed; ad-hoc."; codesign --force --sign - "$APP"; }

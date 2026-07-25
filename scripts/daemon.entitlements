@@ -4,9 +4,20 @@
 <dict>
     <!-- PyInstaller bundles torch/numpy/etc. dylibs that are NOT signed by
          this Team ID. Under Hardened Runtime, loading them requires disabling
-         library validation. This is the minimal entitlement set; add more
-         ONLY in response to a concrete notarization/launch failure. -->
+         library validation. Add more ONLY in response to a concrete
+         notarization/launch failure. -->
     <key>com.apple.security.cs.disable-library-validation</key>
+    <true/>
+    <!-- llvmlite/numba (pulled in transitively) JIT-compiles at import time via
+         LLVMPY_TryAllocateExecutableMemory, which allocates writable-then-
+         executable pages. Under Hardened Runtime that is an "Invalid Page"
+         CODESIGNING kill (observed 2026-07-25: SIGKILL "Code Signature Invalid"
+         with LLVMPY_TryAllocateExecutableMemory on the crashing frame). These
+         two entitlements permit JIT / unsigned executable memory and remain
+         notarizable. -->
+    <key>com.apple.security.cs.allow-jit</key>
+    <true/>
+    <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
     <true/>
 </dict>
 </plist>
