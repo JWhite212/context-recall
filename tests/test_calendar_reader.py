@@ -118,6 +118,48 @@ def test_dedup_by_meeting_id():
     assert len(out) == 1
 
 
+def test_recurring_meeting_occurrences_not_collapsed_by_meeting_id():
+    """A recurring Teams meeting shares one meeting_id (and one eventIdentifier)
+    across every occurrence. Distinct occurrences (different start times) must
+    each render. Collapsing them by meeting_id alone dropped every occurrence
+    after the first, so wide (month) ranges lost later days while narrow (day)
+    ranges still showed them — the calendar Month-view 'later days blank' bug."""
+    events = [
+        _extracted(
+            event_identifier="EK",
+            meeting_id="19:recurring@thread.v2",
+            start_ts=1000.0,
+            end_ts=2000.0,
+        ),
+        _extracted(
+            event_identifier="EK",
+            meeting_id="19:recurring@thread.v2",
+            start_ts=1000.0 + 86400,
+            end_ts=2000.0 + 86400,
+        ),
+        _extracted(
+            event_identifier="EK",
+            meeting_id="19:recurring@thread.v2",
+            start_ts=1000.0 + 2 * 86400,
+            end_ts=2000.0 + 2 * 86400,
+        ),
+    ]
+    out = _events_from_extracted(events, set())
+    assert len(out) == 3
+    assert [e.start_ts for e in out] == [1000.0, 1000.0 + 86400, 1000.0 + 2 * 86400]
+
+
+def test_cross_account_duplicate_of_same_occurrence_still_collapses():
+    """The dedup that catches the recurrence bug must still collapse a single
+    occurrence mirrored across two accounts (same meeting_id AND same start)."""
+    events = [
+        _extracted(event_identifier="E1", calendar_identifier="A", meeting_id="19:m@thread.v2"),
+        _extracted(event_identifier="E2", calendar_identifier="B", meeting_id="19:m@thread.v2"),
+    ]
+    out = _events_from_extracted(events, set())
+    assert len(out) == 1
+
+
 def test_dedup_by_join_url_when_no_meeting_id():
     events = [
         _extracted(event_identifier="E1", calendar_identifier="A", join_url="https://z/m"),
