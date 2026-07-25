@@ -186,7 +186,12 @@ class ApiServer:
         else:
             self._calendar_reader = None
         self._calendar_sync = CalendarSyncJob(CalendarEventRepository(self.db))
-        calendar_routes.init(self.repo, self._calendar_reader, self._calendar_sync)
+        calendar_routes.init(
+            self.repo,
+            self._calendar_reader,
+            self._calendar_sync,
+            CalendarEventRepository(self.db),
+        )
 
         from src.insights.repository import InsightRepository
 
