@@ -169,6 +169,49 @@ async def test_events_empty_when_reader_unavailable(api):
         assert r.json() == {"events": [], "count": 0}
 
 
+@pytest.mark.asyncio
+async def test_events_fall_back_to_mirror_when_reader_unavailable(api):
+    """When live EventKit is unavailable (e.g. Calendar permission denied on
+    macOS 26.6), the route serves the last-synced snapshot from the
+    calendar_events mirror so the UI still shows events instead of going blank."""
+    cal_repo = api["cal_repo"]
+    await cal_repo.upsert(_ev(uid="MIRROR:1", start=2000.0))
+    reader = FakeReader(events=[], available=False)
+    calendar_routes.init(None, reader, None, cal_repo)
+    with TestClient(api["app"]) as c:
+        r = c.get("/api/calendar/events?start=0&end=5000", headers=_auth_headers())
+        assert r.status_code == 200
+        body = r.json()
+        assert body["count"] == 1
+        assert body["events"][0]["event_uid"] == "MIRROR:1"
+
+
+@pytest.mark.asyncio
+async def test_events_fall_back_to_mirror_when_reader_missing(api):
+    """No reader at all still serves the mirror snapshot."""
+    cal_repo = api["cal_repo"]
+    await cal_repo.upsert(_ev(uid="MIRROR:2", start=2500.0))
+    calendar_routes.init(None, None, None, cal_repo)
+    with TestClient(api["app"]) as c:
+        r = c.get("/api/calendar/events?start=0&end=5000", headers=_auth_headers())
+        assert r.status_code == 200
+        assert r.json()["events"][0]["event_uid"] == "MIRROR:2"
+
+
+@pytest.mark.asyncio
+async def test_events_prefer_live_over_mirror_when_reader_available(api):
+    """When the reader is available, live events win — the mirror is only a
+    fallback for the blocked case, never merged with or shadowed by live data."""
+    cal_repo = api["cal_repo"]
+    await cal_repo.upsert(_ev(uid="MIRROR:stale", start=1000.0))
+    reader = FakeReader(events=[_ev(uid="LIVE:1", start=1000.0)], available=True)
+    calendar_routes.init(None, reader, None, cal_repo)
+    with TestClient(api["app"]) as c:
+        r = c.get("/api/calendar/events?start=0&end=5000", headers=_auth_headers())
+        assert r.status_code == 200
+        assert [e["event_uid"] for e in r.json()["events"]] == ["LIVE:1"]
+
+
 def test_calendar_permission_endpoint(monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient

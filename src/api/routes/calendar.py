@@ -17,13 +17,15 @@ router = APIRouter()
 _repo = None  # MeetingRepository
 _reader = None  # CalendarReader | None
 _sync_job = None  # CalendarSyncJob | None
+_cal_event_repo = None  # CalendarEventRepository | None — mirror-table fallback
 
 
-def init(repo, reader=None, sync_job=None) -> None:
-    global _repo, _reader, _sync_job
+def init(repo, reader=None, sync_job=None, cal_event_repo=None) -> None:
+    global _repo, _reader, _sync_job, _cal_event_repo
     _repo = repo
     _reader = reader
     _sync_job = sync_job
+    _cal_event_repo = cal_event_repo
 
 
 _MAX_RANGE_SECONDS = 366 * 86400  # ~1 year
@@ -52,19 +54,28 @@ async def get_calendar_events(
     start: float = Query(..., description="Start unix timestamp (inclusive)"),
     end: float = Query(..., description="End unix timestamp (exclusive)"),
 ):
-    """Return meeting-like calendar events in [start, end), read live from EventKit.
+    """Return meeting-like calendar events in [start, end).
 
-    Never gate on ``_reader.available`` here: it only becomes True once
-    list_events() performs its lazy EventKit init, so an up-front check
-    would block that init forever. An unavailable reader returns [].
+    Prefers live EventKit. Never gate on ``_reader.available`` up front: it
+    only becomes True once ``list_events()`` performs its lazy EventKit init,
+    so an early check would block that init forever — call the reader and let
+    it decide. When the reader is missing or ends up unavailable (e.g. the
+    Calendar TCC permission is denied — common for the unnotarized daemon on
+    macOS 26.6), fall back to the last-synced ``calendar_events`` mirror so the
+    UI still shows events instead of going blank. Live data always wins when
+    available; the mirror is a fallback, never merged.
     """
     _validate_range(start, end)
-    if _reader is None:
-        return {"events": [], "count": 0}
-    excluded = load_config().calendar.excluded_calendars
-    loop = asyncio.get_running_loop()
-    events = await loop.run_in_executor(None, _reader.list_events, start, end, excluded)
-    return {"events": [e.to_dict() for e in events], "count": len(events)}
+    if _reader is not None:
+        excluded = load_config().calendar.excluded_calendars
+        loop = asyncio.get_running_loop()
+        events = await loop.run_in_executor(None, _reader.list_events, start, end, excluded)
+        if _reader.available:
+            return {"events": [e.to_dict() for e in events], "count": len(events)}
+    if _cal_event_repo is not None:
+        rows = await _cal_event_repo.list_by_range(start, end)
+        return {"events": rows, "count": len(rows)}
+    return {"events": [], "count": 0}
 
 
 @router.get("/api/calendar/calendars", summary="List available calendars")
