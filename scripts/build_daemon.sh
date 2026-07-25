@@ -110,13 +110,26 @@ cr_sign() { # <path> <identifier>
         # propagates these options to them. Only on this tier: self-signed/
         # ad-hoc keep the shallow sign (a non-notarized local grant binds to
         # the main-executable DR, so nested ad-hoc libs are fine there).
-        codesign --force --sign "$CR_SIGN_IDENTITY" --identifier "$ident" --deep \
-            --options runtime --timestamp --entitlements "$ENTITLEMENTS" "$path" && return
+        #
+        # Apple's secure-timestamp server intermittently drops requests
+        # ("A timestamp was expected but was not found"), especially when --deep
+        # timestamps many nested Mach-Os. A transient miss must NOT silently
+        # degrade a notarizable binary to ad-hoc (which then fails notarytool),
+        # so retry a few times before giving up.
+        local _attempt
+        for _attempt in 1 2 3 4 5; do
+            if codesign --force --sign "$CR_SIGN_IDENTITY" --identifier "$ident" --deep \
+                --options runtime --timestamp --entitlements "$ENTITLEMENTS" "$path"; then
+                return
+            fi
+            echo "    sign/timestamp attempt $_attempt for '$path' failed; retrying in 5s…"
+            sleep 5
+        done
     else
         codesign --force --sign "$CR_SIGN_IDENTITY" --identifier "$ident" \
             --timestamp=none "$path" && return
     fi
-    echo "    WARNING: signing '$path' with '$CR_SIGN_IDENTITY' failed; falling back to ad-hoc."
+    echo "    WARNING: signing '$path' with '$CR_SIGN_IDENTITY' failed after retries; falling back to ad-hoc."
     codesign --force --sign - --identifier "$ident" "$path"
 }
 
