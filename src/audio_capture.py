@@ -32,6 +32,7 @@ from src.audio_devices import (
     resolve_default_mic_index,
     resolve_named_input_index,
 )
+from src.mic_watchdog import MicWatchdog
 from src.utils.config import AudioConfig
 
 logger = logging.getLogger(__name__)
@@ -40,6 +41,14 @@ TARGET_RMS_DBFS = -20.0  # Target RMS level for normalisation.
 TARGET_RMS_LINEAR = 10.0 ** (TARGET_RMS_DBFS / 20.0)  # Pre-computed linear target.
 LEVEL_EMIT_INTERVAL = 0.1  # Seconds between audio level callbacks (~10/sec).
 MERGE_CHUNK_SIZE = 16000 * 30  # 30 seconds at 16kHz mono (~1.9MB as float32).
+# No mic callback for this long => the underlying engine has silently died
+# (observed 2026-07-27: the routing rebuild that runs at the start of every
+# recording can destabilise a USB headset whose input and output share one
+# physical engine, especially when two recordings start in close succession).
+MIC_STALL_AFTER_SECONDS = 3.0
+# Give up reopening a stalled mic stream after this many attempts — a device
+# that's genuinely gone (unplugged) must not retry forever.
+MIC_MAX_RECONNECT_ATTEMPTS = 5
 
 
 class AudioCaptureError(Exception):
@@ -185,6 +194,15 @@ class AudioCapture:
         mic_file = None
         mic_stream = None
         latest_mic_rms = [0.0]
+        mic_watchdog = MicWatchdog(
+            stall_after_seconds=MIC_STALL_AFTER_SECONDS,
+            max_reconnect_attempts=MIC_MAX_RECONNECT_ATTEMPTS,
+        )
+        # Distinct from `use_mic` (which reflects setup-time config): this
+        # flips False once reconnect attempts are exhausted, so the polling
+        # loop stops checking a mic it has given up on for the rest of the
+        # session — system audio keeps recording regardless.
+        mic_active = use_mic
 
         try:
             # Forward live-audio + stream-status through shims that read the
@@ -206,6 +224,11 @@ class AudioCapture:
                 )
 
                 def mic_callback(indata, frames, time_info, status):
+                    # Recorded unconditionally (even on a truthy status) —
+                    # this is a heartbeat, not an audio-quality signal: the
+                    # callback firing at all is what proves the underlying
+                    # engine is still alive.
+                    mic_watchdog.heartbeat(time.monotonic())
                     if status:
                         logger.warning("Mic audio status: %s", status)
                         if self.on_stream_status is not None:
@@ -219,17 +242,22 @@ class AudioCapture:
                         if self.on_audio_level is not None:
                             latest_mic_rms[0] = float(np.sqrt(np.mean(mono**2)))
 
-                mic_info = sd.query_devices(self._mic_idx)
-                mic_channels = min(mic_info["max_input_channels"], 2)
-                mic_stream = sd.InputStream(
-                    device=self._mic_idx,
-                    samplerate=self._config.sample_rate,
-                    channels=mic_channels,
-                    dtype="float32",
-                    callback=mic_callback,
-                    blocksize=1024,
-                )
-                mic_stream.start()
+                def open_mic_stream():
+                    mic_info = sd.query_devices(self._mic_idx)
+                    mic_channels = min(mic_info["max_input_channels"], 2)
+                    stream = sd.InputStream(
+                        device=self._mic_idx,
+                        samplerate=self._config.sample_rate,
+                        channels=mic_channels,
+                        dtype="float32",
+                        callback=mic_callback,
+                        blocksize=1024,
+                    )
+                    stream.start()
+                    return stream
+
+                mic_stream = open_mic_stream()
+                mic_watchdog.reset(time.monotonic())
 
             logger.info("Capture running (system backend + %s).", "mic" if use_mic else "no mic")
 
@@ -241,6 +269,36 @@ class AudioCapture:
                         self.on_audio_level(backend.latest_rms, latest_mic_rms[0])
                     except Exception:
                         pass
+
+                if mic_active and mic_watchdog.is_stalled(now):
+                    if mic_watchdog.exhausted:
+                        logger.error(
+                            "Mic stream stalled and reconnect attempts exhausted (%d) — "
+                            "continuing without mic audio for the rest of this recording.",
+                            MIC_MAX_RECONNECT_ATTEMPTS,
+                        )
+                        self._forward_stream_status("mic", "disconnected")
+                        mic_active = False
+                    else:
+                        logger.warning(
+                            "Mic stream stalled (no callback for %.1fs) — attempting to reconnect.",
+                            MIC_STALL_AFTER_SECONDS,
+                        )
+                        self._forward_stream_status("mic", "reconnecting")
+                        try:
+                            mic_stream.stop()
+                            mic_stream.close()
+                        except Exception:
+                            pass  # the dead stream may already be unusable
+                        try:
+                            mic_stream = open_mic_stream()
+                            mic_watchdog.record_reconnect_attempt(time.monotonic())
+                            logger.info("Mic stream reconnected.")
+                            self._forward_stream_status("mic", "reconnected")
+                        except Exception as reconnect_err:
+                            logger.warning("Mic reconnect attempt failed: %s", reconnect_err)
+                            mic_watchdog.record_reconnect_attempt(time.monotonic())
+
                 time.sleep(0.05)
 
         except Exception as e:
