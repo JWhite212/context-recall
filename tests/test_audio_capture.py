@@ -1,5 +1,6 @@
 """Tests for the audio capture module."""
 
+import contextlib
 import time
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -868,6 +869,170 @@ class TestStreamStatusCallback:
                     capture._thread.join(timeout=2)
 
         assert received == []
+
+
+class TestMicWatchdogReconnect:
+    """Reproduces a real failure (2026-07-27): the audio-routing rebuild that
+    runs at the start of every recording can destabilise a USB headset whose
+    input and output share one physical engine, silently killing the mic's
+    PortAudio callback (no exception, no CallbackFlags status) while system
+    audio keeps recording fine. The watchdog must notice the callback has
+    stopped firing and reopen the mic stream on the same device.
+    """
+
+    @pytest.fixture
+    def capture(self, tmp_path) -> AudioCapture:
+        return AudioCapture(AudioConfig(temp_audio_dir=str(tmp_path)))
+
+    @staticmethod
+    def _query_devices_side_effect(*a, **k):
+        return MOCK_DEVICES if not a else {"name": "MacBook Pro Mic", "max_input_channels": 1}
+
+    @contextlib.contextmanager
+    def _dual_source_recording(self, capture, fake_input_stream):
+        """Patch sounddevice and start a dual-source recording.
+
+        Always stops the capture thread on exit — even if the test body
+        raises — so a failing assertion never leaves a background thread
+        running past its test.
+        """
+        with (
+            patch.object(AudioCapture, "_find_default_input_device", return_value=1),
+            patch(
+                "src.audio_capture.sd.query_devices",
+                side_effect=self._query_devices_side_effect,
+            ),
+            patch("src.audio_capture.sd.InputStream", side_effect=fake_input_stream),
+        ):
+            capture._config.mic_enabled = True
+            capture._config.system_capture_backend = "blackhole"
+            capture.start()
+            try:
+                yield
+            finally:
+                capture._recording = False
+                if capture._thread and capture._thread.is_alive():
+                    capture._thread.join(timeout=2)
+
+    def test_stalled_mic_stream_triggers_reconnect(self, capture, monkeypatch):
+        """A dead mic callback must lead to a second InputStream() open on
+        the same device — not just a warning that nobody acts on."""
+        monkeypatch.setattr("src.audio_capture.MIC_STALL_AFTER_SECONDS", 0.15)
+        mic_opens: list[dict] = []
+        call_count = [0]
+
+        def fake_input_stream(*args, **kwargs):
+            call_count[0] += 1
+            if call_count[0] == 1:
+                return MagicMock()  # system backend's stream
+            mic_opens.append(kwargs)
+            return MagicMock()
+
+        with self._dual_source_recording(capture, fake_input_stream):
+            for _ in range(150):
+                if len(mic_opens) >= 2:
+                    break
+                time.sleep(0.02)
+
+        assert len(mic_opens) >= 2, "expected a reconnect InputStream() open"
+        assert mic_opens[0]["device"] == 1
+        assert mic_opens[1]["device"] == 1
+
+    def test_reconnect_emits_stream_status_events(self, capture, monkeypatch):
+        """The UI learns about the reconnect through the existing
+        on_stream_status channel — no new plumbing needed."""
+        monkeypatch.setattr("src.audio_capture.MIC_STALL_AFTER_SECONDS", 0.15)
+        received: list[tuple[str, str]] = []
+        capture.on_stream_status = lambda source, status: received.append((source, status))
+        call_count = [0]
+
+        def fake_input_stream(*args, **kwargs):
+            call_count[0] += 1
+            return MagicMock()
+
+        with self._dual_source_recording(capture, fake_input_stream):
+            for _ in range(150):
+                if any(s == "reconnected" for _, s in received):
+                    break
+                time.sleep(0.02)
+
+        statuses = [s for src, s in received if src == "mic"]
+        assert "reconnecting" in statuses
+        assert "reconnected" in statuses
+
+    def test_reconnected_stream_keeps_writing_the_same_mic_file(self, capture, monkeypatch):
+        """Recovery must not start a new file — the merge expects exactly
+        one mic source file per recording session."""
+        monkeypatch.setattr("src.audio_capture.MIC_STALL_AFTER_SECONDS", 0.15)
+        # Keep the source file after merge so this test can inspect it —
+        # by default AudioCapture deletes it once the merge completes.
+        capture._config.keep_source_files = True
+        mic_callbacks: list[object] = []
+        call_count = [0]
+
+        def fake_input_stream(*args, **kwargs):
+            call_count[0] += 1
+            if call_count[0] == 1:
+                return MagicMock()
+            mic_callbacks.append(kwargs["callback"])
+            return MagicMock()
+
+        indata = np.zeros((1024, 1), dtype=np.float32)
+        mic_path = None
+        with self._dual_source_recording(capture, fake_input_stream):
+            for _ in range(100):
+                if len(mic_callbacks) >= 1:
+                    break
+                time.sleep(0.02)
+
+            mic_callbacks[0](indata, 1024, None, None)  # one real frame before it dies
+
+            for _ in range(150):
+                if len(mic_callbacks) >= 2:
+                    break
+                time.sleep(0.02)
+
+            assert len(mic_callbacks) >= 2, "expected the reconnect to open a new stream"
+            mic_callbacks[1](indata, 1024, None, None)  # a frame from the recovered stream
+            mic_path = capture._mic_path
+
+        with sf.SoundFile(str(mic_path)) as f:
+            assert f.frames == 1024 * 2, "both pre- and post-reconnect frames must land in one file"
+
+    def test_reconnect_gives_up_after_max_attempts(self, capture, monkeypatch):
+        """A device that's genuinely gone (e.g. unplugged) must not retry
+        forever — give up after a bounded number of attempts and tell the
+        UI the mic is disconnected."""
+        monkeypatch.setattr("src.audio_capture.MIC_STALL_AFTER_SECONDS", 0.1)
+        monkeypatch.setattr("src.audio_capture.MIC_MAX_RECONNECT_ATTEMPTS", 2)
+        received: list[tuple[str, str]] = []
+        capture.on_stream_status = lambda source, status: received.append((source, status))
+
+        mic_opens: list[dict] = []
+        call_count = [0]
+
+        def fake_input_stream(*args, **kwargs):
+            call_count[0] += 1
+            if call_count[0] == 1:
+                return MagicMock()
+            mic_opens.append(kwargs)
+            if len(mic_opens) == 1:
+                return MagicMock()  # initial open succeeds, then dies (never called again)
+            raise OSError("device unavailable")  # every reconnect attempt fails
+
+        with self._dual_source_recording(capture, fake_input_stream):
+            for _ in range(300):
+                if any(s == "disconnected" for _, s in received):
+                    break
+                time.sleep(0.02)
+
+            settled_count = len(mic_opens)
+            time.sleep(0.3)  # give it a chance to keep retrying, if it wrongly does
+
+        statuses = [s for src, s in received if src == "mic"]
+        assert "disconnected" in statuses
+        # No further InputStream() calls after giving up.
+        assert len(mic_opens) == settled_count
 
 
 class TestMergeSchemaValidation:
